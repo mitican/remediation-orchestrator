@@ -290,7 +290,8 @@ type RegisteredSpec struct {
 	Spec           map[string]any
 }
 
-// ActivePipelineSpecs reads every matching definition of the tenant's active script version.
+// ActivePipelineSpecs reads every matching definition of the tenant's active script version,
+// newest by creation time first.
 func ActivePipelineSpecs(ctx context.Context, db pgConn, name string) ([]RegisteredSpec, error) {
 	tenant, err := resolveTenantFromContext(ctx)
 	if err != nil {
@@ -303,7 +304,7 @@ func ActivePipelineSpecs(ctx context.Context, db pgConn, name string) ([]Registe
 		JOIN screentest_pipeline_specs s ON s.tenant_uuid = p.tenant_uuid AND s.script_id = v.id
 			AND s.script_name = p.script_name AND s.entrypoint_name = p.entrypoint_name
 		WHERE p.tenant_uuid = @tenant_uuid AND p.name = @name AND s.spec->>'name' = p.name
-		ORDER BY s.spec_digest`, pgx.NamedArgs{"tenant_uuid": tenant, "name": name})
+		ORDER BY s.created_at DESC, s.spec_digest`, pgx.NamedArgs{"tenant_uuid": tenant, "name": name})
 	if err != nil {
 		return nil, err
 	}

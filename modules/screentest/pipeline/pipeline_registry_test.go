@@ -470,9 +470,11 @@ func TestActivePipelineSpecs(t *testing.T) {
 	if _, err := ActivePipelineSpecs(f.ctx, pool, "versioned"); !errors.Is(err, ErrResetValidation) {
 		t.Fatalf("unregistered active version: %v", err)
 	}
-	register(active, "new")
+	register(active, "first")
+	register(active, "second")
+	register(active, "first")
 	got, err := ActivePipelineSpecs(f.ctx, pool, "versioned")
-	if err != nil || len(got) != 1 || got[0].Spec["knob"] != "new" {
-		t.Fatalf("active specs = %+v: %v", got, err)
+	if err != nil || len(got) != 2 || got[0].Spec["knob"] != "second" || got[1].Spec["knob"] != "first" {
+		t.Fatalf("active specs = %+v, want second then first: %v", got, err)
 	}
 }
