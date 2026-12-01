@@ -302,6 +302,7 @@ go_test(
         "kubernetes_placement_test.go",
         "registration_test.go",
     ],
+    tags = ["cpu:2"],
     deps = [
         "//modules/builtins",
         "//modules/command",
