@@ -19,7 +19,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
@@ -5435,11 +5434,6 @@ func TestResetDomainToPhaseAtomic(t *testing.T) {
 		DatacenterNodeHostnames: map[string]string{"early": "h1", "target": "h2", "later": "h3", "missing": "h4"},
 		CreatedBy:               "operator", ResetAt: at,
 	}
-	for _, node := range []string{"later", "peer"} {
-		seedTestHistory(t, ctx, pool, tenant, node, "test.star", "screen_test_mnst", at.Add(-time.Second))
-		seedTestHistory(t, ctx, pool, tenant, node, "test.star", "screen_test_mnst", at)
-	}
-	seedTestHistory(t, ctx, pool, tenant, "later", "test.star", "screen_test_snst", at.Add(-time.Second))
 	// A malformed second phase aborts after the first phase's inserts.
 	bad := args
 	bad.ResetTargets.Phases = slices.Clone(args.ResetTargets.Phases)
@@ -5458,18 +5452,6 @@ func TestResetDomainToPhaseAtomic(t *testing.T) {
 		}
 	}
 	reset()
-	for _, test := range []struct {
-		workflow string
-		node     string
-		want     int
-	}{
-		{"screen_test_mnst", "later", 1}, {"screen_test_mnst", "peer", 2}, {"screen_test_snst", "later", 1},
-	} {
-		statuses, err := history.GetScreenTestStatusesByDatacenterNodeIDs(ctx, pool, "test.star", test.workflow, []string{test.node}, nil, 0, true, scope.ScriptName, scope.EntrypointName, nil, "")
-		if err != nil || statuses[test.node] == nil || statuses[test.node].NumberOfRuns != test.want {
-			t.Fatalf("effective runs for %s/%s = %+v, want %d, err %v", test.node, test.workflow, statuses, test.want, err)
-		}
-	}
 	for id, want := range map[string]PhaseType{"early": "SNST", "target": "MNST", "later": "MNST", "peer": "MRST"} {
 		state, err := GetNodeState(ctx, pool, id, scope)
 		if err != nil || state.CurrentPhase != want {

@@ -59,7 +59,6 @@ go_test(
         "no-remote-exec",
     ],
     deps = [
-        "//modules/screentest/history",
         "//sdk/dbtest",
         "//sdk/identity",
         "//sdk/scriptrt",
