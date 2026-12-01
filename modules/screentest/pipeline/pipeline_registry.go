@@ -283,8 +283,8 @@ func specPhaseLevel(scope PipelineScope, phases []SpecPhase, phase PhaseType) (S
 		phase, scope.ScriptName, scope.EntrypointName, strings.Join(known, ", "))
 }
 
-// RegisteredSpec pairs a tenant-visible definition with the scope used by evidence reads.
-type RegisteredSpec struct {
+// PipelineSpec pairs a pipeline definition with its script and entrypoint.
+type PipelineSpec struct {
 	ScriptName     string
 	EntrypointName string
 	Spec           map[string]any
@@ -292,7 +292,7 @@ type RegisteredSpec struct {
 
 // ActivePipelineSpecs reads every matching definition of the tenant's active script version,
 // newest by creation time first.
-func ActivePipelineSpecs(ctx context.Context, db pgConn, name string) ([]RegisteredSpec, error) {
+func ActivePipelineSpecs(ctx context.Context, db pgConn, name string) ([]PipelineSpec, error) {
 	tenant, err := resolveTenantFromContext(ctx)
 	if err != nil {
 		return nil, err
@@ -308,7 +308,7 @@ func ActivePipelineSpecs(ctx context.Context, db pgConn, name string) ([]Registe
 	if err != nil {
 		return nil, err
 	}
-	specs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[RegisteredSpec])
+	specs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[PipelineSpec])
 	if err == nil && len(specs) == 0 {
 		return nil, fmt.Errorf("%w: no active registered spec for pipeline %q", ErrResetValidation, name)
 	}
