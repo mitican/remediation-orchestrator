@@ -242,7 +242,16 @@ func TestResetToPhaseBinding(t *testing.T) {
 	if run.err != nil || len(run.phasesReset) != 1 || len(run.phasesReset[0].DatacenterNodeIDs) != 1 {
 		t.Fatalf("subset: %+v", run)
 	}
-	for _, nodes := range []string{"h1,overlap", "h1,unregistered", "h1,elsewhere", "h[1-x]", "h1,,h2", ""} {
+	for _, tc := range []struct{ nodes, want string }{
+		{"h1,overlap", `selection spans domains "d1" and "d2" (host "overlap"), but a phase reset allows only one domain`},
+		{"h1,elsewhere", `a phase reset allows only one domain, and host "elsewhere" is outside domain "d1"`},
+	} {
+		run := call(tc.nodes)
+		if run.err == nil || !strings.Contains(run.err.Error(), tc.want) || len(run.phasesReset) != 0 {
+			t.Errorf("%q: got error %v and %d writes, want %q and no writes", tc.nodes, run.err, len(run.phasesReset), tc.want)
+		}
+	}
+	for _, nodes := range []string{"h1,unregistered", "h[1-x]", "h1,,h2", ""} {
 		run := call(nodes)
 		if run.err == nil || len(run.phasesReset) != 0 {
 			t.Errorf("%q: %+v", nodes, run)

@@ -88,7 +88,7 @@ func (m *Module) resetDomainToPhase(ctx workflow.Context, name, nodes, phase str
 			}
 		}
 		if !members[host] {
-			return nil, fmt.Errorf("hostname %q is not in domain %q", host, domain)
+			return nil, fmt.Errorf("a phase reset allows only one domain, and host %q is outside domain %q", host, domain)
 		}
 		selected[host] = true
 	}
@@ -108,7 +108,7 @@ func (m *Module) resetDomainToPhase(ctx workflow.Context, name, nodes, phase str
 			return nil, fmt.Errorf("no topology domain for %q", host)
 		}
 		if location.DomainName != domain {
-			return nil, fmt.Errorf("hostname %q belongs to domain %q, expected %q", host, location.DomainName, domain)
+			return nil, fmt.Errorf("selection spans domains %q and %q (host %q), but a phase reset allows only one domain", domain, location.DomainName, host)
 		}
 	}
 	ids, byID, missing, err := m.resolveResetTargets(ctx, hosts)
