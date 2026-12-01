@@ -326,7 +326,7 @@ func TestGetDomainRacksDataRollsUpContainedNodeState(t *testing.T) {
 		if got := row["nodes"].(int); got != wantNodes[rack] {
 			t.Errorf("%s node count = %d, want %d", rack, got, wantNodes[rack])
 		}
-		cell := row["snst"].(domainPhaseCell)
+		cell := row["phase:SNST"].(domainPhaseCell)
 		wantStatus := phaseCellNone
 		if rack == "rack-a" {
 			wantStatus = phaseCellPart
@@ -337,7 +337,7 @@ func TestGetDomainRacksDataRollsUpContainedNodeState(t *testing.T) {
 		if cell.Status != wantStatus {
 			t.Errorf("%s SNST = %s, want %s", rack, cell.Status, wantStatus)
 		}
-		fastInDomainCell := row["fast_in_domain"].(domainPhaseCell)
+		fastInDomainCell := row["phase:FAST_IN_DOMAIN"].(domainPhaseCell)
 		if fastInDomainCell.Status != wantStatus {
 			t.Errorf("%s FAST_IN_DOMAIN = %s, want %s", rack, fastInDomainCell.Status, wantStatus)
 		}
@@ -383,7 +383,7 @@ func TestGetDomainRacksDataRollsUpContainedNodeState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reset-aware getDomainRacksData() error = %v", err)
 	}
-	if got := resetAware.Rows[0].(map[string]any)["snst"].(domainPhaseCell).Status; got != phaseCellNone {
+	if got := resetAware.Rows[0].(map[string]any)["phase:SNST"].(domainPhaseCell).Status; got != phaseCellNone {
 		t.Errorf("reset-aware rack SNST = %s, want %s", got, phaseCellNone)
 	}
 
@@ -396,7 +396,7 @@ func TestGetDomainRacksDataRollsUpContainedNodeState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pre-reset getDomainRacksData() error = %v", err)
 	}
-	if got := withPreReset.Rows[0].(map[string]any)["snst"].(domainPhaseCell).Status; got != phaseCellPart {
+	if got := withPreReset.Rows[0].(map[string]any)["phase:SNST"].(domainPhaseCell).Status; got != phaseCellPart {
 		t.Errorf("pre-reset rack SNST = %s, want %s", got, phaseCellPart)
 	}
 
