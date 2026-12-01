@@ -75,11 +75,11 @@ func runResetWithStore(t *testing.T, starBody string, pool *pgxpool.Pool, tenant
 	}
 
 	m := &Module{config: &ModuleConfig{}, nodeRegistryProvider: registry}
-	lookup := func(_ context.Context, args phaseResetLookup) (*pipeline.PhaseResetDefinition, error) {
+	lookup := func(_ context.Context, args phaseResetLookup) (*pipeline.PipelinePhases, error) {
 		if args.PipelineName != "test" || args.Phase != "MNST" {
 			return nil, fmt.Errorf("unexpected lookup: %+v", args)
 		}
-		return &pipeline.PhaseResetDefinition{Scope: pipeline.PipelineScope{ScriptName: "test.star", EntrypointName: "main"}, Phases: []pipeline.PhaseResetTests{{Phase: "MNST"}, {Phase: "MRST"}}}, nil
+		return &pipeline.PipelinePhases{Scope: pipeline.PipelineScope{ScriptName: "test.star", EntrypointName: "main"}, Phases: []pipeline.PhaseTests{{Phase: "MNST"}, {Phase: "MRST"}}}, nil
 	}
 	write := func(_ context.Context, args pipeline.ResetDomainToPhaseArgs) (*pipeline.ResetPipelineDomainResult, error) {
 		run.phasesReset = append(run.phasesReset, args)
@@ -89,7 +89,7 @@ func runResetWithStore(t *testing.T, starBody string, pool *pgxpool.Pool, tenant
 		m.pool = pool
 		activities := &screentestActivities{module: m}
 		writer := pipeline.NewActivities(pool, nil, nil)
-		lookup = func(ctx context.Context, args phaseResetLookup) (*pipeline.PhaseResetDefinition, error) {
+		lookup = func(ctx context.Context, args phaseResetLookup) (*pipeline.PipelinePhases, error) {
 			return activities.resolvePhaseReset(tenantcontext.WithTenantUUIDInContext(ctx, tenant), args)
 		}
 		write = func(ctx context.Context, args pipeline.ResetDomainToPhaseArgs) (*pipeline.ResetPipelineDomainResult, error) {

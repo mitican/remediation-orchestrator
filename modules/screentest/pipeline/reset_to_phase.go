@@ -13,9 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ResetDomainToPhaseArgs pins the definition and exact selection before Temporal retries the write.
+// ResetDomainToPhaseArgs pins the affected phases and exact node selection before Temporal retries the write.
 type ResetDomainToPhaseArgs struct {
-	Definition              PhaseResetDefinition
+	ResetTargets            PipelinePhases
 	DomainName              string
 	DatacenterNodeIDs       []string
 	DatacenterNodeHostnames map[string]string
@@ -26,11 +26,11 @@ type ResetDomainToPhaseArgs struct {
 // ResetDomainToPhase records one restart across all selected nodes and suites.
 // The cutoffs also cover tests without history, so a node never needs a synthetic pass or state row.
 func ResetDomainToPhase(ctx context.Context, db txBeginner, args ResetDomainToPhaseArgs) error {
-	def := args.Definition
-	if err := def.Scope.Validate(); err != nil {
+	resetTargets := args.ResetTargets
+	if err := resetTargets.Scope.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrResetValidation, err)
 	}
-	if strings.TrimSpace(args.DomainName) == "" || strings.TrimSpace(args.CreatedBy) == "" || args.ResetAt.IsZero() || len(args.DatacenterNodeIDs) == 0 || len(def.Phases) == 0 {
+	if strings.TrimSpace(args.DomainName) == "" || strings.TrimSpace(args.CreatedBy) == "" || args.ResetAt.IsZero() || len(args.DatacenterNodeIDs) == 0 || len(resetTargets.Phases) == 0 {
 		return fmt.Errorf("%w: domain, actor, reset time, nodes and phases are required", ErrResetValidation)
 	}
 	tenant, err := resolveTenantFromContext(ctx)
@@ -42,11 +42,11 @@ func ResetDomainToPhase(ctx context.Context, db txBeginner, args ResetDomainToPh
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err = getNodeStatesForUpdate(ctx, tx, args.DatacenterNodeIDs, def.Scope); err != nil {
+	if _, err = getNodeStatesForUpdate(ctx, tx, args.DatacenterNodeIDs, resetTargets.Scope); err != nil {
 		return err
 	}
-	phases := make([]string, 0, len(def.Phases))
-	for _, part := range def.Phases {
+	phases := make([]string, 0, len(resetTargets.Phases))
+	for _, part := range resetTargets.Phases {
 		if !part.Phase.Valid() || part.Phase == PhaseNone || len(part.Tests) == 0 {
 			return fmt.Errorf("%w: invalid restart phase %q or empty test list", ErrResetValidation, part.Phase)
 		}
@@ -56,7 +56,7 @@ func ResetDomainToPhase(ctx context.Context, db txBeginner, args ResetDomainToPh
 				return fmt.Errorf("%w: incomplete test in phase %s", ErrResetValidation, part.Phase)
 			}
 			err = insertScreentestResets(ctx, tx, args.CreatedBy, insertScreentestResetsArgs{
-				Scope: def.Scope, DatacenterNodeIDs: args.DatacenterNodeIDs, ResetAt: args.ResetAt,
+				Scope: resetTargets.Scope, DatacenterNodeIDs: args.DatacenterNodeIDs, ResetAt: args.ResetAt,
 				TestScriptName: test.ScriptName, TestWorkflowName: testnames.NormalizeTestWorkflowName(test.WorkflowName),
 				SuiteName: test.SuiteName, RestartPhase: part.Phase,
 			})
@@ -65,8 +65,8 @@ func ResetDomainToPhase(ctx context.Context, db txBeginner, args ResetDomainToPh
 			}
 		}
 	}
-	target := def.Phases[0].Phase
-	if err = InsertResetTransitions(ctx, tx, def.Scope, args.DatacenterNodeIDs, args.DatacenterNodeHostnames, args.DomainName, "", args.CreatedBy, target, args.ResetAt); err != nil {
+	target := resetTargets.Phases[0].Phase
+	if err = InsertResetTransitions(ctx, tx, resetTargets.Scope, args.DatacenterNodeIDs, args.DatacenterNodeHostnames, args.DomainName, "", args.CreatedBy, target, args.ResetAt); err != nil {
 		return err
 	}
 	// Link to the same marker on every retry. A later transition wins even if
@@ -84,7 +84,7 @@ func ResetDomainToPhase(ctx context.Context, db txBeginner, args ResetDomainToPh
 			AND ns.entrypoint_name = t.entrypoint_name AND ns.datacenter_node_id = t.datacenter_node_id
 			AND ns.current_phase = ANY(@phases::text[])
 			AND (ns.last_transition_at, COALESCE(ns.last_transition_id,0)) < (t.created_at,t.id)`,
-		pgx.NamedArgs{"tenant": tenant, "script": def.Scope.ScriptName, "entrypoint": def.Scope.EntrypointName, "nodes": args.DatacenterNodeIDs, "phases": phases, "target": target, "reset_at": args.ResetAt})
+		pgx.NamedArgs{"tenant": tenant, "script": resetTargets.Scope.ScriptName, "entrypoint": resetTargets.Scope.EntrypointName, "nodes": args.DatacenterNodeIDs, "phases": phases, "target": target, "reset_at": args.ResetAt})
 	if err != nil {
 		return fmt.Errorf("rewind pipeline state to %s: %w", target, err)
 	}

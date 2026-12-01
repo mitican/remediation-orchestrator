@@ -55,22 +55,22 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 }
 
 // ResetPhasesFromSpec follows the same validated passing edges used by the tick.
-func ResetPhasesFromSpec(raw map[string]any, target pipeline.PhaseType) ([]pipeline.PhaseResetTests, error) {
+func ResetPhasesFromSpec(raw map[string]any, target pipeline.PhaseType) ([]pipeline.PhaseTests, error) {
 	spec, err := parsePipelineShape(raw, true)
 	if err != nil {
 		return nil, err
 	}
-	var phases []pipeline.PhaseResetTests
+	var phases []pipeline.PhaseTests
 	for name := target; ; {
 		phase, err := spec.phaseByName(name)
 		if err != nil {
 			return nil, err
 		}
-		part := pipeline.PhaseResetTests{Phase: name}
+		part := pipeline.PhaseTests{Phase: name}
 		for _, s := range phase.Suites {
-			part.Tests = append(part.Tests, pipeline.ResetTest{ScriptName: s.ScriptName, WorkflowName: s.WorkflowName, SuiteName: s.evidencePhaseName()})
+			part.Tests = append(part.Tests, pipeline.Test{ScriptName: s.ScriptName, WorkflowName: s.WorkflowName, SuiteName: s.evidencePhaseName()})
 		}
-		slices.SortFunc(part.Tests, func(a, b pipeline.ResetTest) int {
+		slices.SortFunc(part.Tests, func(a, b pipeline.Test) int {
 			if c := strings.Compare(a.ScriptName, b.ScriptName); c != 0 {
 				return c
 			}

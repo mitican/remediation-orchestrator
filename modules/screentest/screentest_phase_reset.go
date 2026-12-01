@@ -27,7 +27,7 @@ type phaseResetLookup struct {
 	Phase        pipeline.PhaseType
 }
 
-func (sta *screentestActivities) resolvePhaseReset(ctx context.Context, args phaseResetLookup) (*pipeline.PhaseResetDefinition, error) {
+func (sta *screentestActivities) resolvePhaseReset(ctx context.Context, args phaseResetLookup) (*pipeline.PipelinePhases, error) {
 	specs, err := pipeline.ActivePipelineSpecs(ctx, sta.module.pool, args.PipelineName)
 	if err != nil {
 		if errors.Is(err, pipeline.ErrResetValidation) {
@@ -35,18 +35,18 @@ func (sta *screentestActivities) resolvePhaseReset(ctx context.Context, args pha
 		}
 		return nil, err
 	}
-	def := pipeline.PhaseResetDefinition{Scope: pipeline.PipelineScope{ScriptName: specs[0].ScriptName, EntrypointName: specs[0].EntrypointName}}
+	resetTargets := pipeline.PipelinePhases{Scope: pipeline.PipelineScope{ScriptName: specs[0].ScriptName, EntrypointName: specs[0].EntrypointName}}
 	for _, spec := range specs {
 		phases, err := touchless.ResetPhasesFromSpec(spec.Spec, args.Phase)
 		if err != nil {
 			return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
 		}
-		if def.Phases != nil && !reflect.DeepEqual(def.Phases, phases) {
+		if resetTargets.Phases != nil && !reflect.DeepEqual(resetTargets.Phases, phases) {
 			return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("active definitions of %q disagree on reset to %q", args.PipelineName, args.Phase), "InvalidArgument", nil)
 		}
-		def.Phases = phases
+		resetTargets.Phases = phases
 	}
-	return &def, nil
+	return &resetTargets, nil
 }
 
 // The general-purpose Slurm enumerator skips empty elements. An operator's
@@ -122,13 +122,13 @@ func (m *Module) resetDomainToPhase(ctx workflow.Context, name, nodes, phase str
 		return nil, fmt.Errorf("selected hostnames resolve to duplicate node IDs")
 	}
 	slices.Sort(ids)
-	def, err := m.resolvePhaseResetFn(ctx, phaseResetLookup{PipelineName: name, Phase: pipeline.PhaseType(phase)}).Get(ctx)
+	resetTargets, err := m.resolvePhaseResetFn(ctx, phaseResetLookup{PipelineName: name, Phase: pipeline.PhaseType(phase)}).Get(ctx)
 	if err != nil {
 		return nil, err
 	}
 	at := workflow.Now(ctx).UTC().Truncate(time.Microsecond)
 	_, err = m.resetDomainToPhaseFn(ctx, pipeline.ResetDomainToPhaseArgs{
-		Definition:              *def,
+		ResetTargets:            *resetTargets,
 		DomainName:              domain,
 		DatacenterNodeIDs:       ids,
 		DatacenterNodeHostnames: byID,
@@ -138,8 +138,8 @@ func (m *Module) resetDomainToPhase(ctx workflow.Context, name, nodes, phase str
 	if err != nil {
 		return nil, err
 	}
-	phases := make([]string, len(def.Phases))
-	for i, part := range def.Phases {
+	phases := make([]string, len(resetTargets.Phases))
+	for i, part := range resetTargets.Phases {
 		phases[i] = string(part.Phase)
 	}
 	return map[string]any{

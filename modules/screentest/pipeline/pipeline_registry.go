@@ -315,14 +315,15 @@ func ActivePipelineSpecs(ctx context.Context, db pgConn, name string) ([]Registe
 	return specs, err
 }
 
-// PhaseResetTests identifies the evidence for one phase of an operator restart.
-type PhaseResetTests struct {
+// PhaseTests groups the validator tests for one pipeline phase.
+type PhaseTests struct {
 	Phase PhaseType
-	Tests []ResetTest
+	Tests []Test
 }
 
-// PhaseResetDefinition pins the ordered affected phases for an activity retry.
-type PhaseResetDefinition struct {
-	Scope  PipelineScope
-	Phases []PhaseResetTests
+// PipelinePhases identifies the pipeline and the phases covered by a reset.
+type PipelinePhases struct {
+	Scope PipelineScope
+	// Phases begins with the reset target and follows its passing edges to the terminal phase.
+	Phases []PhaseTests
 }

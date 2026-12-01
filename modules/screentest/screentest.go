@@ -923,7 +923,7 @@ type Module struct {
 	getScreenTestStatusesByDatacenterNodeIDsFn temporalutil.ExecuteActivityFunc[history.GetScreenTestStatusesByDatacenterNodeIDsArgs, history.GetScreenTestStatusesByDatacenterNodeIDsResult]
 	getRunParticipantsFn                       temporalutil.ExecuteActivityFunc[history.GetRunParticipantsArgs, history.GetRunParticipantsResult]
 	getLatestHistoryEventsByRunFn              temporalutil.ExecuteActivityFunc[history.GetLatestHistoryEventsByRunArgs, history.GetLatestHistoryEventsByRunResult]
-	resolvePhaseResetFn                        temporalutil.ExecuteActivityFunc[phaseResetLookup, pipeline.PhaseResetDefinition]
+	resolvePhaseResetFn                        temporalutil.ExecuteActivityFunc[phaseResetLookup, pipeline.PipelinePhases]
 	resetDomainToPhaseFn                       temporalutil.ExecuteActivityFunc[pipeline.ResetDomainToPhaseArgs, pipeline.ResetPipelineDomainResult]
 	resetPipelineDomainFn                      temporalutil.ExecuteActivityFunc[pipeline.ResetPipelineDomainArgs, pipeline.ResetPipelineDomainResult]
 	resetPipelineTestsFn                       temporalutil.ExecuteActivityFunc[pipeline.ResetPipelineTestsArgs, pipeline.ResetPipelineTestsResult]
@@ -2648,7 +2648,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				resetRes, err := m.resetPipelineTestsFn(ctx, pipeline.ResetPipelineTestsArgs{
 					Scope:                   scope,
 					Phase:                   pipeline.PhaseType(phase),
-					Tests:                   []pipeline.ResetTest{{ScriptName: testScriptName, WorkflowName: testWorkflowName, SuiteName: suiteName}},
+					Tests:                   []pipeline.Test{{ScriptName: testScriptName, WorkflowName: testWorkflowName, SuiteName: suiteName}},
 					DomainName:              domainRes.DomainName,
 					RackName:                rackName,
 					DatacenterNodeIDs:       datacenterNodeIDs,

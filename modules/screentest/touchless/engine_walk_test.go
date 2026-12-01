@@ -287,7 +287,7 @@ func TestNextTickAfterPhaseRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = pipeline.ResetDomainToPhase(ctx, pool, pipeline.ResetDomainToPhaseArgs{Definition: pipeline.PhaseResetDefinition{Scope: scope, Phases: phases}, DomainName: "d", CreatedBy: "operator", ResetAt: at.Add(time.Second), DatacenterNodeIDs: []string{"d1"}, DatacenterNodeHostnames: map[string]string{"d1": "h1"}})
+	err = pipeline.ResetDomainToPhase(ctx, pool, pipeline.ResetDomainToPhaseArgs{ResetTargets: pipeline.PipelinePhases{Scope: scope, Phases: phases}, DomainName: "d", CreatedBy: "operator", ResetAt: at.Add(time.Second), DatacenterNodeIDs: []string{"d1"}, DatacenterNodeHostnames: map[string]string{"d1": "h1"}})
 	if err != nil {
 		t.Fatal(err)
 	}

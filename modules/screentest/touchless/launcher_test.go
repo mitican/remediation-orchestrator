@@ -354,13 +354,13 @@ func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
 		name  string
 		phase pipeline.PhaseType
 		test  suite
-		want  pipeline.ResetTest
+		want  pipeline.Test
 	}{
-		{"plain suite", pipeline.PhaseSNST, suite{ScriptName: "st", WorkflowName: "snst"}, pipeline.ResetTest{ScriptName: "st", WorkflowName: "snst"}},
+		{"plain suite", pipeline.PhaseSNST, suite{ScriptName: "st", WorkflowName: "snst"}, pipeline.Test{ScriptName: "st", WorkflowName: "snst"}},
 		{
 			"dispatch suite", pipeline.PhaseMNST,
 			suite{SuiteName: "burn", ScriptName: "dispatch", WorkflowName: "validator", Invocations: []specInvocation{{}}},
-			pipeline.ResetTest{ScriptName: "dispatch", WorkflowName: "validator", SuiteName: "MNST"},
+			pipeline.Test{ScriptName: "dispatch", WorkflowName: "validator", SuiteName: "MNST"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -394,7 +394,7 @@ func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
 			if !slices.Equal(got.DatacenterNodeIDs, []string{"d-n1", "d-n2"}) || got.DatacenterNodeHostnames["d-n2"] != "n2" {
 				t.Errorf("reset = %+v, want the unit's ids and hostnames", got)
 			}
-			if wantTests := []pipeline.ResetTest{tc.want}; !slices.Equal(got.Tests, wantTests) {
+			if wantTests := []pipeline.Test{tc.want}; !slices.Equal(got.Tests, wantTests) {
 				t.Errorf("reset tests = %+v, want %+v", got.Tests, wantTests)
 			}
 		})
