@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
@@ -54,9 +53,8 @@ func (m *Module) newDomainRacksTable(domain string, racks []*topology.Scope, res
 		)
 	}
 	for _, col := range phaseColumns {
-		id := strings.ToLower(string(col.Phase))
-		columns = append(columns, htmlutil.Column{ID: id, Header: string(col.Phase), Sortable: true, Width: "100px", HiddenByDefault: col.HiddenByDefault})
-		fieldFormatters[id] = formatDomainPhaseCell
+		columns = append(columns, htmlutil.Column{ID: col.ID, Header: string(col.Phase), Sortable: true, Width: "100px"})
+		fieldFormatters[col.ID] = formatDomainPhaseCell
 	}
 	columns = append(columns,
 		htmlutil.Column{ID: "last_activity", Header: "Last Activity", Sortable: true, Width: htmlutil.TimestampColumnWidth},
@@ -140,7 +138,7 @@ func (m *Module) getDomainRacksData(ctx context.Context, domain string, racks []
 			showPreResetRunsParam:        showPreResetRuns,
 		}
 		for _, col := range phaseColumns {
-			row[strings.ToLower(string(col.Phase))] = cells.Phases[col.Phase]
+			row[col.ID] = cells.Phases[col.Phase]
 		}
 		if !cells.LastActivity.IsZero() {
 			row["last_activity"] = cells.LastActivity
@@ -170,8 +168,7 @@ func (m *Module) getDomainRacksData(ctx context.Context, domain string, racks []
 		case "rack", "":
 			result = cmp.Compare(a.name, b.name)
 		default:
-			phase := pipeline.PhaseType(strings.ToUpper(req.SortColumn))
-			result = cmp.Compare(domainPhaseRank(a.row, phase), domainPhaseRank(b.row, phase))
+			result = cmp.Compare(domainPhaseRank(a.row, req.SortColumn), domainPhaseRank(b.row, req.SortColumn))
 		}
 		if result != 0 {
 			return result * dir

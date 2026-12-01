@@ -73,8 +73,8 @@ type topologyNodesTableOptions struct {
 	ScopeName   string
 	Hostnames   []string
 	ResultsView screenTestResultsView
-	// PhaseColumns are domainSummaryPhaseColumns for ResultsView, read once by
-	// the page handler for both the header and the rows
+	// PhaseColumns is ResultsView's phase columns, read once for both the
+	// column headers and the rows
 	PhaseColumns []domainSummaryPhaseColumn
 }
 
@@ -109,9 +109,8 @@ func (m *Module) newTopologyNodesTable(options topologyNodesTableOptions) (*html
 		columns = append(columns, htmlutil.Column{ID: "prod_ready", Header: pipelineStatusHeader, Width: "160px"})
 	}
 	for _, col := range options.PhaseColumns {
-		id := strings.ToLower(string(col.Phase))
-		columns = append(columns, htmlutil.Column{ID: id, Header: string(col.Phase), Width: "160px", HiddenByDefault: col.HiddenByDefault})
-		fieldFormatters[id] = formatDomainDetailPhaseCell
+		columns = append(columns, htmlutil.Column{ID: col.ID, Header: string(col.Phase), Width: "160px"})
+		fieldFormatters[col.ID] = formatDomainDetailPhaseCell
 	}
 
 	return htmlutil.NewTable(htmlutil.TableOptions{
@@ -184,15 +183,15 @@ func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scope
 		return htmlutil.TableData{}, fmt.Errorf("failed to resolve orchestration workflows")
 	}
 
-	// Several test kinds can map to one phase (v2/v3 variants, WLST workloads).
+	// Several suites can run at one phase.
 	type hostPhaseKey struct {
 		hostname string
 		phase    pipeline.PhaseType
 	}
 	runsByHostPhase := make(map[hostPhaseKey][]domainHostRun)
 	for _, s := range statuses {
-		phase := phaseForEvent(s.TestKind, *s.PhaseName)
-		if phase == pipeline.PhaseNone {
+		phase := resultsView.phaseForRun(s.TestKind, *s.PhaseName)
+		if phase == "" {
 			continue
 		}
 		key := hostPhaseKey{hostname: hostnameByNodeID[*s.DatacenterNodeID], phase: phase}
@@ -245,14 +244,10 @@ func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scope
 			row["prod_ready"] = prodReady
 		}
 		for _, col := range phaseColumns {
-			runs, _ := phaseValueForColumn(col.Phase, phaseColumns, func(p pipeline.PhaseType) ([]domainHostRun, bool) {
-				runs := runsByHostPhase[hostPhaseKey{hostname: hostname, phase: p}]
-				return runs, len(runs) > 0
-			})
-			row[strings.ToLower(string(col.Phase))] = domainDetailPhaseCell{
+			row[col.ID] = domainDetailPhaseCell{
 				hostname: hostname,
 				phase:    col.Phase,
-				runs:     runs,
+				runs:     runsByHostPhase[hostPhaseKey{hostname: hostname, phase: col.Phase}],
 			}
 		}
 		rows = append(rows, row)
@@ -360,7 +355,9 @@ func formatDomainDetailPhaseCell(value any) template.HTML {
 
 	// Unique per page: after topology dedup a hostname belongs to exactly one
 	// domain, so host+phase identifies the cell.
-	tipID := template.HTMLEscapeString(fmt.Sprintf("domain-phase-runs-%s-%s", cell.hostname, cell.phase))
+	// The phase is escaped: a manual view's phase is a recorded name, which may
+	// hold a space an element ID cannot
+	tipID := template.HTMLEscapeString(fmt.Sprintf("domain-phase-runs-%s-%s", cell.hostname, url.PathEscape(string(cell.phase))))
 	var b strings.Builder
 	fmt.Fprintf(&b, `<nve-toggletip id="%s" position="bottom" closable arrow style="--width: 340px; --padding: var(--nve-ref-space-md)"><div nve-layout="column gap:sm">`, tipID)
 	// Title row keeps the top-right clear for the toggletip's close button.
@@ -368,7 +365,7 @@ func formatDomainDetailPhaseCell(value any) template.HTML {
 	if len(cell.runs) == 1 {
 		plural = ""
 	}
-	fmt.Fprintf(&b, `<span nve-text="body sm medium" style="padding-right: var(--nve-ref-space-xl)">%d %s run%s</span>`, len(cell.runs), string(cell.phase), plural)
+	fmt.Fprintf(&b, `<span nve-text="body sm medium" style="padding-right: var(--nve-ref-space-xl)">%d %s run%s</span>`, len(cell.runs), template.HTMLEscapeString(string(cell.phase)), plural)
 	b.WriteString(`<div nve-layout="column gap:sm">`)
 	for _, run := range cell.runs {
 		b.WriteString(`<span nve-layout="row gap:lg" style="align-items: center; justify-content: space-between">`)

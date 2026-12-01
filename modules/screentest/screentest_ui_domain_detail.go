@@ -83,7 +83,7 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 	phaseColumns, err := m.domainSummaryPhaseColumns(r.Context(), resultsView)
 	if err != nil {
 		m.logger.ErrorContext(r.Context(), "failed to read phase columns for domain detail", "error", err, "domain", domain)
-		htmlutil.WriteInternalServerError(w, r, "failed to read registered pipeline phases")
+		htmlutil.WriteInternalServerError(w, r, "failed to read phase columns")
 		return
 	}
 	var table *htmlutil.Table

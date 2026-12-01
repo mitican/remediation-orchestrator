@@ -52,7 +52,7 @@ func (m *Module) handleRackDetail(w http.ResponseWriter, r *http.Request) {
 	phaseColumns, err := m.domainSummaryPhaseColumns(r.Context(), resultsView)
 	if err != nil {
 		m.logger.ErrorContext(r.Context(), "failed to read phase columns for rack detail", "error", err, "domain", domain, "rack", rack)
-		htmlutil.WriteInternalServerError(w, r, "failed to read registered pipeline phases")
+		htmlutil.WriteInternalServerError(w, r, "failed to read phase columns")
 		return
 	}
 	table, err := m.newTopologyNodesTable(topologyNodesTableOptions{
