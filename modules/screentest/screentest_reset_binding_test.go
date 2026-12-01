@@ -79,7 +79,7 @@ func runResetWithStore(t *testing.T, starBody string, pool *pgxpool.Pool, tenant
 		if args.PipelineName != "test" || args.Phase != "MNST" {
 			return nil, fmt.Errorf("unexpected lookup: %+v", args)
 		}
-		return &pipeline.PipelinePhases{Scope: pipeline.PipelineScope{ScriptName: "test.star", EntrypointName: "main"}, Phases: []pipeline.PhaseTests{{Phase: "MNST"}, {Phase: "MRST"}}}, nil
+		return &pipeline.PipelinePhases{Scope: pipeline.PipelineScope{ScriptName: "test.star", EntrypointName: "main"}, Phases: []pipeline.PhaseValidators{{Phase: "MNST"}, {Phase: "MRST"}}}, nil
 	}
 	write := func(_ context.Context, args pipeline.ResetDomainToPhaseArgs) (*pipeline.ResetPipelineDomainResult, error) {
 		run.phasesReset = append(run.phasesReset, args)

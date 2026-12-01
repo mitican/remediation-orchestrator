@@ -1239,7 +1239,7 @@ func TestResetPhasesFromSpec(t *testing.T) {
 	phases := raw["phases"].([]any)
 	phases[0], phases[1] = phases[1], phases[0]
 	got, err := ResetPhasesFromSpec(raw, "SNST")
-	if err != nil || len(got) != 2 || got[0].Phase != "SNST" || got[1].Phase != "MNST" || len(got[0].Tests) == 0 {
+	if err != nil || len(got) != 2 || got[0].Phase != "SNST" || got[1].Phase != "MNST" || len(got[0].Validators) == 0 {
 		t.Fatalf("reset chain = %+v, err = %v", got, err)
 	}
 	if _, err := ResetPhasesFromSpec(raw, "MISSING"); err == nil {
@@ -1258,7 +1258,7 @@ func TestPhaseRestartSharedValidator(t *testing.T) {
 		suites[name] = map[string]any{"script_name": "test.star", "workflow_name": wf, "invocations": []any{map[string]any{"test_entry_point": map[string]any{"reference": "diag:smoke", "test_type": "SNST"}}}}
 	}
 	got, err := ResetPhasesFromSpec(raw, "MNST")
-	if err != nil || len(got) != 1 || len(got[0].Tests) != 1 || got[0].Tests[0] != (pipeline.Test{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", SuiteName: "mnst"}) {
+	if err != nil || len(got) != 1 || len(got[0].Validators) != 1 || got[0].Validators[0] != (pipeline.Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", SuiteName: "mnst"}) {
 		t.Fatalf("shared dispatch cutoff: %+v, %v", got, err)
 	}
 	delete(suites["snst"].(map[string]any), "invocations")

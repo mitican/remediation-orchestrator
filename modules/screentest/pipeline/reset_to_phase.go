@@ -47,18 +47,18 @@ func ResetDomainToPhase(ctx context.Context, db txBeginner, args ResetDomainToPh
 	}
 	phases := make([]string, 0, len(resetTargets.Phases))
 	for _, part := range resetTargets.Phases {
-		if !part.Phase.Valid() || part.Phase == PhaseNone || len(part.Tests) == 0 {
-			return fmt.Errorf("%w: invalid restart phase %q or empty test list", ErrResetValidation, part.Phase)
+		if !part.Phase.Valid() || part.Phase == PhaseNone || len(part.Validators) == 0 {
+			return fmt.Errorf("%w: invalid restart phase %q or empty validator list", ErrResetValidation, part.Phase)
 		}
 		phases = append(phases, string(part.Phase))
-		for _, test := range part.Tests {
-			if strings.TrimSpace(test.ScriptName) == "" || strings.TrimSpace(test.WorkflowName) == "" {
-				return fmt.Errorf("%w: incomplete test in phase %s", ErrResetValidation, part.Phase)
+		for _, validator := range part.Validators {
+			if strings.TrimSpace(validator.ScriptName) == "" || strings.TrimSpace(validator.WorkflowName) == "" {
+				return fmt.Errorf("%w: incomplete validator in phase %s", ErrResetValidation, part.Phase)
 			}
 			err = insertScreentestResets(ctx, tx, args.CreatedBy, insertScreentestResetsArgs{
 				Scope: resetTargets.Scope, DatacenterNodeIDs: args.DatacenterNodeIDs, ResetAt: args.ResetAt,
-				TestScriptName: test.ScriptName, TestWorkflowName: testnames.NormalizeTestWorkflowName(test.WorkflowName),
-				SuiteName: test.SuiteName, RestartPhase: part.Phase,
+				TestScriptName: validator.ScriptName, TestWorkflowName: testnames.NormalizeTestWorkflowName(validator.WorkflowName),
+				SuiteName: validator.SuiteName, RestartPhase: part.Phase,
 			})
 			if err != nil {
 				return err

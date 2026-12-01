@@ -283,9 +283,9 @@ func (l *screentestLauncher) ResetPhaseTest(ctx workflow.Context, scope pipeline
 	for _, node := range req.Nodes {
 		hostnames[node.DatacenterNodeID] = node.Hostname
 	}
-	tests := make([]pipeline.Test, 0, len(req.Tests))
+	tests := make([]pipeline.Validator, 0, len(req.Tests))
 	for _, test := range req.Tests {
-		tests = append(tests, pipeline.Test{ScriptName: test.ScriptName, WorkflowName: test.WorkflowName, SuiteName: recordedPhaseName(req.Phase, test)})
+		tests = append(tests, pipeline.Validator{ScriptName: test.ScriptName, WorkflowName: test.WorkflowName, SuiteName: recordedPhaseName(req.Phase, test)})
 	}
 	return l.screentest.ResetPipelineTests(ctx, pipeline.ResetPipelineTestsArgs{
 		Scope:                   scope.Scope(),

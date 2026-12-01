@@ -315,15 +315,15 @@ func ActivePipelineSpecs(ctx context.Context, db pgConn, name string) ([]Pipelin
 	return specs, err
 }
 
-// PhaseTests groups the validator tests for one pipeline phase.
-type PhaseTests struct {
-	Phase PhaseType
-	Tests []Test
+// PhaseValidators lists the validators whose results count toward a pipeline phase.
+type PhaseValidators struct {
+	Phase      PhaseType
+	Validators []Validator
 }
 
 // PipelinePhases identifies the pipeline and the phases covered by a reset.
 type PipelinePhases struct {
 	Scope PipelineScope
 	// Phases begins with the reset target and follows its passing edges to the terminal phase.
-	Phases []PhaseTests
+	Phases []PhaseValidators
 }
