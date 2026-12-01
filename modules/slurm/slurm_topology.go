@@ -461,7 +461,7 @@ func (sm *Module) GetHostnamesInDomain(ctx context.Context, hostname string) ([]
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to find block for hostname %s: %w", hostname, err)
+		return nil, fmt.Errorf("%w: failed to find block for hostname %s: %w", topo.ErrNoDomainForHostname, hostname, err)
 	}
 
 	hostnames := block.Hostnames()
@@ -496,7 +496,7 @@ func (sm *Module) getHostnamesInHierarchicalDomain(top *Topology, hostname strin
 	}
 
 	if len(hostnameSet) == 0 {
-		return nil, fmt.Errorf("failed to find topology blocks for domain %s", domainName)
+		return nil, fmt.Errorf("%w: failed to find topology blocks for domain %s", topo.ErrNoDomainForHostname, domainName)
 	}
 
 	hostnames := make([]string, 0, len(hostnameSet))

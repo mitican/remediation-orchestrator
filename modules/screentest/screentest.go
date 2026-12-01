@@ -210,8 +210,8 @@ type TopologyProvider interface {
 	GetTopologyHierarchyCtx(ctx context.Context) (*topology.Hierarchy, error)
 
 	// GetHostnamesInDomain returns every hostname that shares a topology domain
-	// with the given hostname. Used by pipeline_reset_domain to bound a reset
-	// to one domain via the topology source of truth.
+	// with the given hostname. A membership miss wraps topology.ErrNoDomainForHostname
+	// so a reset can reject an unknown hostname and retry a provider outage.
 	GetHostnamesInDomain(ctx context.Context, hostname string) ([]string, error)
 
 	// GetDomainName returns the domain a hostname belongs to. Returns

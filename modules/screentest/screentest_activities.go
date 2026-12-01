@@ -1008,7 +1008,7 @@ type (
 func (sta *screentestActivities) getHostnamesInDomain(ctx context.Context, args getHostnamesInDomainArgs) (*getHostnamesInDomainResult, error) {
 	hostnames, err := sta.module.topologyProvider.GetHostnamesInDomain(ctx, args.Hostname)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get hostnames in domain for %s: %w", args.Hostname, err)
+		return nil, domainLookupError(fmt.Sprintf("failed to get hostnames in domain for %s", args.Hostname), err)
 	}
 	result := &getHostnamesInDomainResult{Hostnames: hostnames}
 	if args.RackName != "" || args.ResolveRacks {
@@ -1021,9 +1021,16 @@ func (sta *screentestActivities) getHostnamesInDomain(ctx context.Context, args 
 	}
 	result.DomainName, err = sta.module.topologyProvider.GetDomainName(ctx, args.Hostname)
 	if err != nil {
-		return nil, fmt.Errorf("failed to resolve domain name for %s: %w", args.Hostname, err)
+		return nil, domainLookupError(fmt.Sprintf("failed to resolve domain name for %s", args.Hostname), err)
 	}
 	return result, nil
+}
+
+func domainLookupError(message string, err error) error {
+	if errors.Is(err, topology.ErrNoDomainForHostname) {
+		return temporal.NewNonRetryableApplicationError(message, "InvalidArgument", err)
+	}
+	return fmt.Errorf("%s: %w", message, err)
 }
 
 type (
