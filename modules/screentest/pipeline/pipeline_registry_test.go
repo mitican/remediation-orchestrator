@@ -116,6 +116,7 @@ func TestPipelineRegistry(t *testing.T) {
 		"first tick records both rows":                       testRegisterPipelineFirstTickRecordsBothRows,
 		"unchanged retick is a no-op":                        testRegisterPipelineUnchangedRetickIsANoOp,
 		"records each spec it ticks with":                    testRegisterPipelineRecordsEachSpecItTicksWith,
+		"concurrent registrations must agree on shape":       testConcurrentSpecRegistration,
 		"updates a renamed pipeline":                         testRegisterPipelineUpdatesARenamedPipeline,
 		"refuses a name another pipeline holds":              testRegisterPipelineRefusesANameAnotherPipelineHolds,
 		"retry succeeds once the holder renames":             testRegisterPipelineRetrySucceedsOnceTheHolderRenames,
@@ -176,6 +177,37 @@ func testRegisterPipelineRecordsEachSpecItTicksWith(t *testing.T, f *registryFix
 	if knobs := f.specKnobs(t); !slices.Equal(knobs, want) {
 		t.Fatalf("specs = %v, want %v", knobs, want)
 	}
+}
+
+func testConcurrentSpecRegistration(t *testing.T, f *registryFixture) {
+	version := f.script(t, registryScope.ScriptName)
+	args := RegisterPipelineArgs{Scope: registryScope, ScriptID: version, Name: "nightly"}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, phase := range []string{"SNST", "MNST"} {
+		proposal := args
+		proposal.Spec = testSpec(t, "nightly", []SpecPhase{{Name: PhaseType(phase), ScopeLevel: ScopeLevelDomain}})
+		go func() {
+			<-start
+			results <- RegisterPipeline(f.ctx, f.pool, proposal)
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first != nil {
+		first, second = second, first
+	}
+	if first != nil || !errors.Is(second, ErrPipelineSpecShape) {
+		t.Fatalf("registration errors = (%v, %v), want one commit and one shape conflict", first, second)
+	}
+	var count int
+	if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM screentest_pipeline_specs WHERE script_id=$1`, version).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("registered specs = %d, err = %v, want one", count, err)
+	}
+	// A new script version may introduce an entirely different phase chain.
+	args.ScriptID = f.script(t, registryScope.ScriptName)
+	args.Spec = testSpec(t, "nightly", []SpecPhase{{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain}})
+	f.register(t, args)
 }
 
 // renaming a pipeline updates its one row
@@ -451,7 +483,7 @@ func testThresholdOverrideDanglesAgainstTheActiveSpec(t *testing.T, f *registryF
 	}
 }
 
-func TestActivePipelineSpecs(t *testing.T) {
+func TestRegisteredSpecByName(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenant := uuid.NewString()
 	if _, err := pool.Exec(t.Context(), `INSERT INTO tenants (uuid,id,status) VALUES ($1,$2,'active')`, tenant, "registry-"+tenant); err != nil {
@@ -467,14 +499,14 @@ func TestActivePipelineSpecs(t *testing.T) {
 	}
 	register(f.script(t, scope.ScriptName), "old")
 	active := f.script(t, scope.ScriptName)
-	if specs, err := ActivePipelineSpecs(f.ctx, pool, "versioned"); err != nil || len(specs) != 0 {
-		t.Fatalf("unregistered active version: got %v, %v; want no specs", specs, err)
+	if got, spec, err := RegisteredSpecByName(f.ctx, pool, "versioned"); err != nil || got != scope || spec["knob"] != "old" {
+		t.Fatalf("before the active version registers: got %v, %v, %v; want the last registered spec", got, spec, err)
 	}
 	register(active, "first")
 	register(active, "second")
 	register(active, "first")
-	got, err := ActivePipelineSpecs(f.ctx, pool, "versioned")
-	if err != nil || len(got) != 2 || got[0].Spec["knob"] != "second" || got[1].Spec["knob"] != "first" {
-		t.Fatalf("active specs = %+v, want second then first: %v", got, err)
+	got, spec, err := RegisteredSpecByName(f.ctx, pool, "versioned")
+	if err != nil || got != scope || spec["knob"] != "second" {
+		t.Fatalf("active version: got %v, %v, %v; want the newest spec", got, spec, err)
 	}
 }

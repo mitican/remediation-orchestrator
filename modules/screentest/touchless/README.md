@@ -364,6 +364,13 @@ mints the tick's run id (none on a dry run) and snapshots the tick: standing
 notices, threshold overrides, launch tags, run participation, and the nodes
 the routing record last sent to breakfix.
 
+Schedules using the same script version and entrypoint can vary settings such
+as `min_nodes`. They must agree on the phase chain and the set of validators
+in each phase, including the suite name when it scopes dispatch results.
+Registration compares against the newest spec already recorded for that
+version and rejects a conflicting definition before the tick runs. Publish
+a new script version to change the chain or the validators.
+
 The registered spec is the store's word on a pipeline's phases: the spec the
 tenant's active script ticks with, or the newest recorded spec until that
 script ticks (`specPhases`, ../pipeline/pipeline_registry.go). Threshold
@@ -551,7 +558,9 @@ route) when they judge.
 
 `screentest.pipeline_reset_from_phase("my_pipeline", "node[01-04],node09", phase="MNST")`
 resets progress for those five hosts from MNST onward, including MNST itself and every successor
-in the active definition. All hosts must belong to one topology domain. If any
+in the registered spec. The reset uses the active script version's newest spec.
+Until that version registers one, it uses the pipeline's most recently recorded spec.
+All hosts must belong to one topology domain. If any
 selected host has an outstanding breakfix handoff, the whole reset is rejected.
 Retry after the pipeline records the host's return. A host still working on a
 prerequisite finishes it first. Test events timestamped at

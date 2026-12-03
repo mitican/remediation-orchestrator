@@ -291,16 +291,24 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 		t.Fatal(run.err)
 	}
 	var n int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid=$1 AND reset_phase='MNST' AND test_workflow_name='screen_test_second'`, tenant).Scan(&n); err != nil || n != 2 {
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid=$1 AND reset_phase='MNST' AND test_workflow_name='screen_test_second'`, tenant).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("expected two active-version cutoffs, got %d: %v", n, err)
 	}
-	register([]byte(strings.Replace(string(spec), `"second"`, `"screen_test_second"`, 1)))
-	if run := runResetWithStore(t, script, pool, tenant); run.err != nil {
-		t.Fatalf("equivalent active specs: %v", run.err)
+	// Schedule variants can tune thresholds and spell the same validator either way.
+	register([]byte(strings.NewReplacer(`"min_nodes":1`, `"min_nodes":3`, `"second"`, `"screen_test_second"`).Replace(string(spec))))
+	changed := []byte(strings.Replace(string(spec), `"second"`, `"different"`, 1))
+	args := pipeline.RegisterPipelineArgs{Scope: scope, ScriptID: version, Name: "test", Spec: changed}
+	_, err = pipeline.NewActivities(pool, nil, nil).RegisterPipeline(ctx, args)
+	if !errors.As(err, &appErr) || !appErr.NonRetryable() || !strings.Contains(err.Error(), "MNST") || !strings.Contains(err.Error(), "screen_test_different") {
+		t.Fatalf("changed MNST validator: got %v, want a non-retryable registration conflict naming the validator", err)
 	}
-	register([]byte(strings.Replace(string(spec), `"second"`, `"different"`, 1)))
-	if run := runResetWithStore(t, script, pool, tenant); run.err == nil || !strings.Contains(run.err.Error(), "disagree") {
-		t.Fatalf("conflicting active specs: %v", run.err)
+	targets, err := activities.resolvePhaseReset(ctx, phaseResetLookup{PipelineName: "test", Phase: "MNST"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := pipeline.Validator{ScriptName: "screens.star", WorkflowName: "screen_test_second"}
+	if targets.Scope != scope || len(targets.Phases) != 1 || !slices.Equal(targets.Phases[0].Validators, []pipeline.Validator{want}) {
+		t.Fatalf("reset targets after rejected registration = %+v, want original MNST validator", targets)
 	}
 }
 

@@ -390,6 +390,9 @@ func (a *Activities) RegisterPipeline(ctx context.Context, args RegisterPipeline
 		if errors.As(err, &nameTaken) {
 			return nil, temporal.NewNonRetryableApplicationError(err.Error(), "PipelineNameTaken", err)
 		}
+		if errors.Is(err, ErrPipelineSpecShape) {
+			return nil, temporal.NewNonRetryableApplicationError(err.Error(), "PipelineSpecShape", err)
+		}
 		return nil, err
 	}
 	return &RegisterPipelineResult{}, nil

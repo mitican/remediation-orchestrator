@@ -4,11 +4,9 @@
 package screentest
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"maps"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -28,25 +26,18 @@ type phaseResetLookup struct {
 }
 
 func (sta *screentestActivities) resolvePhaseReset(ctx context.Context, args phaseResetLookup) (*pipeline.PipelinePhases, error) {
-	specs, err := pipeline.ActivePipelineSpecs(ctx, sta.module.pool, args.PipelineName)
+	scope, spec, err := pipeline.RegisteredSpecByName(ctx, sta.module.pool, args.PipelineName)
 	if err != nil {
 		return nil, err
 	}
-	if len(specs) == 0 {
-		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("no active registered spec for pipeline %q", args.PipelineName), "InvalidArgument", nil)
+	if spec == nil {
+		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("no registered spec for pipeline %q", args.PipelineName), "InvalidArgument", nil)
 	}
-	resetTargets := pipeline.PipelinePhases{Scope: pipeline.PipelineScope{ScriptName: specs[0].ScriptName, EntrypointName: specs[0].EntrypointName}}
-	for _, spec := range specs {
-		phases, err := resetPhasesFromSpec(spec.Spec, args.Phase)
-		if err != nil {
-			return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
-		}
-		if resetTargets.Phases != nil && !reflect.DeepEqual(resetTargets.Phases, phases) {
-			return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("active definitions of %q disagree on reset from phase %q", args.PipelineName, args.Phase), "InvalidArgument", nil)
-		}
-		resetTargets.Phases = phases
+	phases, err := resetPhasesFromSpec(spec, args.Phase)
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
 	}
-	return &resetTargets, nil
+	return &pipeline.PipelinePhases{Scope: scope, Phases: phases}, nil
 }
 
 func resetPhasesFromSpec(raw map[string]any, target pipeline.PhaseType) ([]pipeline.PhaseValidators, error) {
@@ -66,10 +57,6 @@ func resetPhasesFromSpec(raw map[string]any, target pipeline.PhaseType) ([]pipel
 			workflow := createEntrypointName(suite.WorkflowName)
 			part.Validators = append(part.Validators, pipeline.Validator{ScriptName: suite.ScriptName, WorkflowName: workflow, SuiteName: suite.EvidencePhaseName})
 		}
-		// Active definitions can list the same validators in different orders.
-		slices.SortFunc(part.Validators, func(a, b pipeline.Validator) int {
-			return cmp.Or(strings.Compare(a.ScriptName, b.ScriptName), strings.Compare(a.WorkflowName, b.WorkflowName), strings.Compare(a.SuiteName, b.SuiteName))
-		})
 	}
 	return phases, nil
 }

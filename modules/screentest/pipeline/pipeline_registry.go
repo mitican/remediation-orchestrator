@@ -59,7 +59,7 @@ const pgUniqueViolation = "23505"
 
 // RegisterPipeline records a pipeline and the spec it ticks with in one
 // transaction. Re-registering an unchanged pipeline writes nothing, and a
-// spec row is written once per script version
+// distinct spec is written once per script version
 func RegisterPipeline(ctx context.Context, db txBeginner, args RegisterPipelineArgs) error {
 	tenantUUID, err := resolveTenantFromContext(ctx)
 	if err != nil {
@@ -123,6 +123,26 @@ func registerPipelineTx(ctx context.Context, db txBeginner, tenantUUID uuid.UUID
 	// the digest names the exact bytes stored beside it
 	sum := sha256.Sum256(args.Spec)
 	digest := hex.EncodeToString(sum[:])
+	// The pipeline upsert locks the scope row even when its WHERE clause skips
+	// the update. A concurrent registration therefore sees the committed winner.
+	var previous []byte
+	err = tx.QueryRow(ctx, `
+		SELECT CASE WHEN spec_digest <> @digest THEN spec END
+		FROM screentest_pipeline_specs
+		WHERE tenant_uuid = @tenant_uuid AND script_id = @script_id AND entrypoint_name = @entrypoint_name
+		ORDER BY created_at DESC, spec_digest
+		LIMIT 1`, pgx.NamedArgs{
+		"tenant_uuid": tenantUUID, "script_id": args.ScriptID,
+		"entrypoint_name": args.Scope.EntrypointName, "digest": digest,
+	}).Scan(&previous)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read registered spec for %s/%s: %w", args.Scope.ScriptName, args.Scope.EntrypointName, err)
+	}
+	if previous != nil {
+		if err = compareRegisteredSpecs(previous, args.Spec); err != nil {
+			return fmt.Errorf("register pipeline %s/%s for script version %s: %w", args.Scope.ScriptName, args.Scope.EntrypointName, args.ScriptID, err)
+		}
+	}
 	if _, err = tx.Exec(ctx, `
 		INSERT INTO screentest_pipeline_specs (tenant_uuid, script_id, script_name, entrypoint_name, spec_digest, spec)
 		VALUES (@tenant_uuid, @script_id, @script_name, @entrypoint_name, @digest, @spec::jsonb)
@@ -208,22 +228,25 @@ type SpecPhase struct {
 	ScopeLevel ScopeLevel
 }
 
-// specPhases reads scope's phases from the spec the tenant's active script
-// ticks with, so a spec change reaches the store with the release that ships
-// it. A script that has not ticked since its activation has no row yet, so
-// the newest recorded spec answers until it does. A scope no tick has registered
-// has no spec and reads as nil
+// Prefer the active script's spec. Until it has ticked, the newest recorded
+// spec supplies the pipeline shape. Both lookup keys use this ordering.
+const registeredSpecFrom = `
+		FROM screentest_pipelines p
+		CROSS JOIN LATERAL (
+			SELECT s.spec
+			FROM screentest_pipeline_specs s
+			LEFT JOIN tenant_visible_scripts active
+			  ON active.tenant_uuid = s.tenant_uuid AND active.name = s.script_name AND active.id = s.script_id
+			WHERE s.tenant_uuid = p.tenant_uuid AND s.script_name = p.script_name
+			  AND s.entrypoint_name = p.entrypoint_name
+			ORDER BY active.id IS NOT NULL DESC, s.created_at DESC, s.spec_digest
+			LIMIT 1
+		) preferred`
+
 func specPhases(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope PipelineScope) ([]SpecPhase, error) {
 	rows, err := db.Query(ctx, `
-		SELECT spec.spec
-		FROM screentest_pipeline_specs spec
-		LEFT JOIN tenant_visible_scripts active
-		  ON active.tenant_uuid = spec.tenant_uuid AND active.name = spec.script_name AND active.id = spec.script_id
-		WHERE spec.tenant_uuid = @tenant_uuid
-		  AND spec.script_name = @script_name
-		  AND spec.entrypoint_name = @entrypoint_name
-		ORDER BY active.id IS NOT NULL DESC, spec.created_at DESC, spec.spec_digest
-		LIMIT 1`,
+		SELECT preferred.spec`+registeredSpecFrom+`
+		WHERE p.tenant_uuid = @tenant_uuid AND p.script_name = @script_name AND p.entrypoint_name = @entrypoint_name`,
 		pgx.NamedArgs{"tenant_uuid": tenantUUID, "script_name": scope.ScriptName, "entrypoint_name": scope.EntrypointName})
 	var raw []byte
 	if err == nil {
@@ -283,30 +306,24 @@ func specPhaseLevel(scope PipelineScope, phases []SpecPhase, phase PhaseType) (S
 		phase, scope.ScriptName, scope.EntrypointName, strings.Join(known, ", "))
 }
 
-// PipelineSpec pairs a pipeline definition with its script and entrypoint.
-type PipelineSpec struct {
-	ScriptName     string
-	EntrypointName string
-	Spec           map[string]any
-}
-
-// ActivePipelineSpecs reads every matching definition of the tenant's active script version,
-// newest by creation time first.
-func ActivePipelineSpecs(ctx context.Context, db pgConn, name string) ([]PipelineSpec, error) {
+// RegisteredSpecByName resolves the scope and its preferred spec in the same
+// snapshot so a concurrent rename cannot redirect the lookup.
+func RegisteredSpecByName(ctx context.Context, db pgConn, name string) (PipelineScope, map[string]any, error) {
 	tenant, err := resolveTenantFromContext(ctx)
 	if err != nil {
-		return nil, err
+		return PipelineScope{}, nil, err
 	}
-	rows, err := db.Query(ctx, `
-		SELECT p.script_name, p.entrypoint_name, s.spec
-		FROM screentest_pipelines p
-		JOIN tenant_visible_scripts v ON v.tenant_uuid = p.tenant_uuid AND v.name = p.script_name
-		JOIN screentest_pipeline_specs s ON s.tenant_uuid = p.tenant_uuid AND s.script_id = v.id
-			AND s.script_name = p.script_name AND s.entrypoint_name = p.entrypoint_name
-		WHERE p.tenant_uuid = @tenant_uuid AND p.name = @name AND s.spec->>'name' = p.name
-		ORDER BY s.created_at DESC, s.spec_digest`, pgx.NamedArgs{"tenant_uuid": tenant, "name": name})
+	var scope PipelineScope
+	var spec map[string]any
+	err = db.QueryRow(ctx, `
+		SELECT p.script_name, p.entrypoint_name, preferred.spec`+registeredSpecFrom+`
+		WHERE p.tenant_uuid = @tenant_uuid AND p.name = @name`,
+		pgx.NamedArgs{"tenant_uuid": tenant, "name": name}).Scan(&scope.ScriptName, &scope.EntrypointName, &spec)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PipelineScope{}, nil, nil
+	}
 	if err != nil {
-		return nil, err
+		return PipelineScope{}, nil, fmt.Errorf("read registered spec for pipeline %q: %w", name, err)
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[PipelineSpec])
+	return scope, spec, nil
 }
