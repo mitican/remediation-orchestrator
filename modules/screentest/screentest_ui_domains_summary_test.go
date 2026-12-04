@@ -143,8 +143,8 @@ func TestResolveManualViewLeavesPhaseNamesUnread(t *testing.T) {
 		if view.selected != nil {
 			t.Fatalf("view %q resolved %+v, want the manual view", viewValue, view)
 		}
-		if _, err := module.domainSummaryPhaseColumns(ctx, view); err == nil {
-			t.Errorf("domainSummaryPhaseColumns(view %q) succeeded without the history table, want the phase-name scan to run there", viewValue)
+		if _, err := module.domainSummaryPhases(ctx, view); err == nil {
+			t.Errorf("domainSummaryPhases(view %q) succeeded without the history table, want the phase-name scan to run there", viewValue)
 		}
 	}
 }
@@ -160,10 +160,11 @@ func TestResolveScreenTestResultsViewWithoutPipelines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	columns, err := module.domainSummaryPhaseColumns(ctx, view)
+	phases, err := module.domainSummaryPhases(ctx, view)
 	if err != nil {
 		t.Fatal(err)
 	}
+	columns := phases.columns
 	if view.Name != "" || view.selected != nil || len(columns) != 0 {
 		t.Errorf("view = %+v with columns %+v, want the manual view without phase columns", view, columns)
 	}
@@ -371,10 +372,11 @@ func TestManualViewColumnsAreRecordedPhaseNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	columns, err := module.domainSummaryPhaseColumns(ctx, view)
+	phases, err := module.domainSummaryPhases(ctx, view)
 	if err != nil {
 		t.Fatal(err)
 	}
+	columns := phases.columns
 	want := []domainSummaryPhaseColumn{
 		{ID: "phase:snst_phase", Phase: "snst_phase"},
 		{ID: "phase:SNST", Phase: "SNST"},
@@ -1093,10 +1095,11 @@ func TestDomainsSummaryShowsRegisteredPipeline(t *testing.T) {
 		t.Fatalf("default view = %q, want the only registered pipeline %q", view.Name, name)
 	}
 	wantColumns := []domainSummaryPhaseColumn{newPhaseColumn(pipeline.PhaseFastInRack), newPhaseColumn(pipeline.PhaseWLST)}
-	columns, err := module.domainSummaryPhaseColumns(ctx, view)
+	phases, err := module.domainSummaryPhases(ctx, view)
 	if err != nil {
 		t.Fatal(err)
 	}
+	columns := phases.columns
 	if !slices.Equal(columns, wantColumns) {
 		t.Errorf("columns = %+v, want %+v", columns, wantColumns)
 	}
@@ -1171,11 +1174,11 @@ func TestSpecPhaseNamedLikeFixedColumnKeepsFixedColumn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	columns, err := module.domainSummaryPhaseColumns(ctx, view)
+	phases, err := module.domainSummaryPhases(ctx, view)
 	if err != nil {
 		t.Fatal(err)
 	}
-	nodes, err := module.getTopologyNodeDetailData(ctx, "domain", "dom1", []string{"n1"}, view, columns, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
+	nodes, err := module.getTopologyNodeDetailData(ctx, "domain", "dom1", []string{"n1"}, view, phases, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1601,10 +1604,8 @@ func TestResultsViewFilesRunsUnderTheSelectedSpecsPhase(t *testing.T) {
 	runs := func(kind string) []pipeline.SpecRun {
 		return []pipeline.SpecRun{{TestKind: kind}}
 	}
-	pipelineView := func(phases ...pipeline.SpecPhase) screenTestResultsView {
-		view := screenTestResultsView{selected: &pipeline.PipelineRegistration{Name: "p"}}
-		view.specColumns, view.specRunPhases = specViewPhases(phases)
-		return view
+	pipelineView := func(phases ...pipeline.SpecPhase) viewPhases {
+		return specViewPhases(phases)
 	}
 	// test kinds as history records them
 	const (
@@ -1636,11 +1637,11 @@ func TestResultsViewFilesRunsUnderTheSelectedSpecsPhase(t *testing.T) {
 		pipeline.SpecPhase{Name: pipeline.PhaseSNST, Runs: []pipeline.SpecRun{{TestKind: dispatch, PhaseName: "snst_smoke"}}},
 		pipeline.SpecPhase{Name: pipeline.PhaseMNST, Runs: []pipeline.SpecRun{{TestKind: dispatch, PhaseName: "mnst_smoke"}}},
 	)
-	manual := screenTestResultsView{}
+	manual := viewPhases{}
 
 	tests := []struct {
 		name      string
-		view      screenTestResultsView
+		view      viewPhases
 		testKind  string
 		phaseName string
 		want      pipeline.PhaseType

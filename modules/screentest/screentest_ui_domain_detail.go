@@ -80,7 +80,7 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	phaseColumns, err := m.domainSummaryPhaseColumns(r.Context(), resultsView)
+	phases, err := m.domainSummaryPhases(r.Context(), resultsView)
 	if err != nil {
 		m.logger.ErrorContext(r.Context(), "failed to read phase columns for domain detail", "error", err, "domain", domain)
 		htmlutil.WriteInternalServerError(w, r, "failed to read phase columns")
@@ -90,10 +90,10 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 	var tableID string
 	description := ""
 	if len(racks) == 0 {
-		table, err = m.newDomainNodesTable(domain, hostnames, resultsView, phaseColumns)
+		table, err = m.newDomainNodesTable(domain, hostnames, resultsView, phases)
 		tableID = "screentest-domain-detail-table"
 	} else {
-		table, err = m.newDomainRacksTable(domain, racks, resultsView, phaseColumns)
+		table, err = m.newDomainRacksTable(domain, racks, resultsView, phases)
 		tableID = "screentest-domain-racks-table"
 		description = "Choose a rack to view its nodes and ScreenTest results."
 	}

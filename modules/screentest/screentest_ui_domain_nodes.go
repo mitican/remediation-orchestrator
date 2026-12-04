@@ -51,16 +51,16 @@ type domainDetailPhaseCell struct {
 	runs     []domainHostRun
 }
 
-func (m *Module) newDomainNodesTable(domain string, hostnames []string, resultsView screenTestResultsView, phaseColumns []domainSummaryPhaseColumn) (*htmlutil.Table, error) {
+func (m *Module) newDomainNodesTable(domain string, hostnames []string, resultsView screenTestResultsView, phases viewPhases) (*htmlutil.Table, error) {
 	return m.newTopologyNodesTable(topologyNodesTableOptions{
-		ID:           "screentest-domain-detail-table",
-		Title:        domain,
-		BasePath:     "/screen-test/domain/" + url.PathEscape(domain),
-		ScopeType:    "domain",
-		ScopeName:    domain,
-		Hostnames:    hostnames,
-		ResultsView:  resultsView,
-		PhaseColumns: phaseColumns,
+		ID:          "screentest-domain-detail-table",
+		Title:       domain,
+		BasePath:    "/screen-test/domain/" + url.PathEscape(domain),
+		ScopeType:   "domain",
+		ScopeName:   domain,
+		Hostnames:   hostnames,
+		ResultsView: resultsView,
+		Phases:      phases,
 	})
 }
 
@@ -73,9 +73,9 @@ type topologyNodesTableOptions struct {
 	ScopeName   string
 	Hostnames   []string
 	ResultsView screenTestResultsView
-	// PhaseColumns is ResultsView's phase columns, read once for both the
-	// column headers and the rows
-	PhaseColumns []domainSummaryPhaseColumn
+	// Phases is ResultsView's domainSummaryPhases, read once by the page
+	// handler for both the column headers and the rows
+	Phases viewPhases
 }
 
 func (m *Module) newTopologyNodesTable(options topologyNodesTableOptions) (*htmlutil.Table, error) {
@@ -108,7 +108,7 @@ func (m *Module) newTopologyNodesTable(options topologyNodesTableOptions) (*html
 		// would nest the popup trigger inside that column's Href anchor.
 		columns = append(columns, htmlutil.Column{ID: "prod_ready", Header: pipelineStatusHeader, Width: "160px"})
 	}
-	for _, col := range options.PhaseColumns {
+	for _, col := range options.Phases.columns {
 		columns = append(columns, htmlutil.Column{ID: col.ID, Header: string(col.Phase), Width: "160px"})
 		fieldFormatters[col.ID] = formatDomainDetailPhaseCell
 	}
@@ -124,11 +124,11 @@ func (m *Module) newTopologyNodesTable(options topologyNodesTableOptions) (*html
 		ExtraQueryParams:  []string{tenant.QueryParam, "tab"},
 		ExtraFilterParams: []string{screenTestPipelineQueryParam, screenTestResultsViewParam, showPreResetRunsParam},
 	}, htmlutil.FuncDataProvider(func(ctx context.Context, req htmlutil.TableRequest) (htmlutil.TableData, error) {
-		return m.getTopologyNodeDetailData(ctx, options.ScopeType, options.ScopeName, options.Hostnames, options.ResultsView, options.PhaseColumns, req)
+		return m.getTopologyNodeDetailData(ctx, options.ScopeType, options.ScopeName, options.Hostnames, options.ResultsView, options.Phases, req)
 	}))
 }
 
-func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scopeName string, scopeHostnames []string, resultsView screenTestResultsView, phaseColumns []domainSummaryPhaseColumn, req htmlutil.TableRequest) (htmlutil.TableData, error) {
+func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scopeName string, scopeHostnames []string, resultsView screenTestResultsView, phases viewPhases, req htmlutil.TableRequest) (htmlutil.TableData, error) {
 	hostnames := slices.Clone(scopeHostnames)
 	// Filter before resolving so the registry and history queries shrink with
 	// the filter instead of always paying for the whole topology scope.
@@ -190,7 +190,7 @@ func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scope
 	}
 	runsByHostPhase := make(map[hostPhaseKey][]domainHostRun)
 	for _, s := range statuses {
-		phase := resultsView.phaseForRun(s.TestKind, *s.PhaseName)
+		phase := phases.phaseForRun(s.TestKind, *s.PhaseName)
 		if phase == "" {
 			continue
 		}
@@ -243,7 +243,7 @@ func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scope
 			prodReady.PipelineName = resultsView.selected.Name
 			row["prod_ready"] = prodReady
 		}
-		for _, col := range phaseColumns {
+		for _, col := range phases.columns {
 			row[col.ID] = domainDetailPhaseCell{
 				hostname: hostname,
 				phase:    col.Phase,

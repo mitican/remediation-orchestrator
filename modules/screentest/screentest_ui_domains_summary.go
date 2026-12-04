@@ -426,7 +426,7 @@ func (m *Module) handleDomainsSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, includePipelineState := resultsView.pipelineScope()
-	phaseColumns, err := m.domainSummaryPhaseColumns(r.Context(), resultsView)
+	phases, err := m.domainSummaryPhases(r.Context(), resultsView)
 	if err != nil {
 		m.logger.ErrorContext(r.Context(), "failed to read phase columns for domains summary", "error", err)
 		htmlutil.WriteInternalServerError(w, r, "failed to read phase columns")
@@ -468,7 +468,7 @@ func (m *Module) handleDomainsSummary(w http.ResponseWriter, r *http.Request) {
 			},
 		)
 	}
-	for _, col := range phaseColumns {
+	for _, col := range phases.columns {
 		columns = append(columns, htmlutil.Column{ID: col.ID, Header: string(col.Phase), Sortable: true, Width: "100px"})
 		fieldFormatters[col.ID] = formatDomainPhaseCell
 	}
@@ -529,7 +529,7 @@ func (m *Module) getDomainsSummaryData(ctx context.Context, req htmlutil.TableRe
 	if err != nil {
 		return htmlutil.TableData{}, err
 	}
-	phaseColumns, err := m.domainSummaryPhaseColumns(ctx, resultsView)
+	phases, err := m.domainSummaryPhases(ctx, resultsView)
 	if err != nil {
 		return htmlutil.TableData{}, err
 	}
@@ -600,7 +600,7 @@ func (m *Module) getDomainsSummaryData(ctx context.Context, req htmlutil.TableRe
 		return htmlutil.TableData{Rows: []any{}, TotalItems: 0}, nil
 	}
 
-	rollup, err := m.loadTopologySummaryRollup(ctx, allHostnames, resultsView, historyOptions)
+	rollup, err := m.loadTopologySummaryRollup(ctx, allHostnames, resultsView, phases, historyOptions)
 	if err != nil {
 		m.logger.Error("failed to load topology rollup for domains summary", "error", err)
 		return htmlutil.TableData{}, fmt.Errorf("failed to load domain summary status")
@@ -674,8 +674,8 @@ func (m *Module) getDomainsSummaryData(ctx context.Context, req htmlutil.TableRe
 		}
 		row["notes"] = noteCell
 
-		cells := rollup.cells(hostnames, phaseColumns)
-		for _, col := range phaseColumns {
+		cells := rollup.cells(hostnames, phases.columns)
+		for _, col := range phases.columns {
 			row[col.ID] = cells.Phases[col.Phase]
 		}
 		if _, includePipelineState := resultsView.pipelineScope(); includePipelineState {

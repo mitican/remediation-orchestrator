@@ -37,6 +37,7 @@ func (m *Module) loadTopologySummaryRollup(
 	ctx context.Context,
 	hostnames []string,
 	resultsView screenTestResultsView,
+	phases viewPhases,
 	options history.HistoryQueryOptions,
 ) (*topologySummaryRollup, error) {
 	if m.nodeRegistryProvider == nil {
@@ -70,7 +71,7 @@ func (m *Module) loadTopologySummaryRollup(
 		if status.OccurredAt.After(rollup.lastActivityByHost[hostname]) {
 			rollup.lastActivityByHost[hostname] = status.OccurredAt
 		}
-		phase := resultsView.phaseForRun(status.TestKind, *status.PhaseName)
+		phase := phases.phaseForRun(status.TestKind, *status.PhaseName)
 		if phase == "" {
 			continue
 		}

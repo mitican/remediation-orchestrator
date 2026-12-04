@@ -192,7 +192,13 @@ func (m *Module) handleTouchlessPipelineLog(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	table, err := m.createTouchlessPipelineLogTable(touchlessLogPhaseOptions(resultsView))
+	specPhases, err := m.selectedSpecPhases(r.Context(), resultsView)
+	if err != nil {
+		m.logger.ErrorContext(r.Context(), "failed to read phases for touchless log", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "failed to read pipeline phases")
+		return
+	}
+	table, err := m.createTouchlessPipelineLogTable(touchlessLogPhaseOptions(specPhases.columns))
 	if err != nil {
 		m.logger.Error("failed to create touchless log table", "error", err)
 		htmlutil.WriteInternalServerError(w, r, "failed to create touchless log table")
@@ -231,14 +237,13 @@ func newTouchlessLogViewSelector(r *http.Request, view screenTestResultsView) sc
 	return selector
 }
 
-// touchlessLogPhaseOptions offers the phases of the selected pipeline's
-// registered spec, which the view read when it resolved, and None, the phase a
-// reset records. A phase the metadata labels keeps that label; any other spec
-// phase is offered by its name
-func touchlessLogPhaseOptions(view screenTestResultsView) map[string]string {
+// touchlessLogPhaseOptions offers specColumns, the selected pipeline's
+// registered spec phases, and None, the phase a reset records. A phase the
+// metadata labels keeps that label; any other spec phase is offered by its name
+func touchlessLogPhaseOptions(specColumns []domainSummaryPhaseColumn) map[string]string {
 	none := string(pipeline.PhaseNone)
 	options := map[string]string{none: touchlessLogPhaseMetadata[none].optionLabel}
-	for _, column := range view.specColumns {
+	for _, column := range specColumns {
 		phase := string(column.Phase)
 		options[phase] = phase
 		if metadata, ok := touchlessLogPhaseMetadata[phase]; ok {
