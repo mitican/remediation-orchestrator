@@ -343,6 +343,16 @@ func pipelinePhaseStatusLabel(status pipeline.PhaseStatusType) string {
 // (just ×1) so every cell reads and aligns the same way. The count turns
 // failure-colored when an earlier attempt failed, flagging churn on
 // otherwise-green cells.
+// domainPhaseRunsTipID is the ID of hostname's toggletip for phase. It is
+// unique per page: after topology dedup a hostname belongs to exactly one
+// domain, so host+phase identifies the cell. The hostname's length prefixes it
+// so no other pair spells the same ID, since a hostname and a phase may both
+// hold hyphens. The phase is escaped: a manual view's phase is a recorded
+// name, which may hold a space an element ID cannot
+func domainPhaseRunsTipID(hostname string, phase pipeline.PhaseType) string {
+	return template.HTMLEscapeString(fmt.Sprintf("domain-phase-runs-%d-%s-%s", len(hostname), hostname, url.PathEscape(string(phase))))
+}
+
 func formatDomainDetailPhaseCell(value any) template.HTML {
 	cell, ok := value.(domainDetailPhaseCell)
 	if !ok {
@@ -353,11 +363,7 @@ func formatDomainDetailPhaseCell(value any) template.HTML {
 	}
 	latest := cell.runs[0]
 
-	// Unique per page: after topology dedup a hostname belongs to exactly one
-	// domain, so host+phase identifies the cell.
-	// The phase is escaped: a manual view's phase is a recorded name, which may
-	// hold a space an element ID cannot
-	tipID := template.HTMLEscapeString(fmt.Sprintf("domain-phase-runs-%s-%s", cell.hostname, url.PathEscape(string(cell.phase))))
+	tipID := domainPhaseRunsTipID(cell.hostname, cell.phase)
 	var b strings.Builder
 	fmt.Fprintf(&b, `<nve-toggletip id="%s" position="bottom" closable arrow style="--width: 340px; --padding: var(--nve-ref-space-md)"><div nve-layout="column gap:sm">`, tipID)
 	// Title row keeps the top-right clear for the toggletip's close button.
