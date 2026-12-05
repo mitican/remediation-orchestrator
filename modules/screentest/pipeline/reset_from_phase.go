@@ -35,20 +35,57 @@ type ResetDomainFromPhaseArgs struct {
 // ResetDomainFromPhase records one phase reset across all selected nodes and suites.
 // The cutoffs also cover tests without history, so a node never needs a synthetic pass or state row.
 func ResetDomainFromPhase(ctx context.Context, tx pgx.Tx, args ResetDomainFromPhaseArgs, scope PipelineScope, phases []PhaseValidators) error {
+	reset, err := preparePhaseReset(args, scope, phases)
+	if err != nil {
+		return err
+	}
+	return reset.apply(ctx, tx)
+}
+
+type preparedPhaseReset struct {
+	args    ResetDomainFromPhaseArgs
+	scope   PipelineScope
+	phases  []string
+	cutoffs []insertScreentestResetsArgs
+}
+
+func preparePhaseReset(args ResetDomainFromPhaseArgs, scope PipelineScope, phases []PhaseValidators) (*preparedPhaseReset, error) {
 	if err := scope.Validate(); err != nil {
-		return fmt.Errorf("%w: %w", ErrResetValidation, err)
+		return nil, fmt.Errorf("%w: %w", ErrResetValidation, err)
 	}
 	if strings.TrimSpace(args.DomainName) == "" || strings.TrimSpace(args.CreatedBy) == "" || args.ResetAt.IsZero() || len(args.DatacenterNodeIDs) == 0 || len(phases) == 0 {
-		return fmt.Errorf("%w: domain, actor, reset time, nodes and phases are required", ErrResetValidation)
+		return nil, fmt.Errorf("%w: domain, actor, reset time, nodes and phases are required", ErrResetValidation)
 	}
+	reset := &preparedPhaseReset{args: args, scope: scope, phases: make([]string, 0, len(phases))}
+	for _, part := range phases {
+		if !part.Phase.Valid() || part.Phase == PhaseNone || len(part.Validators) == 0 {
+			return nil, fmt.Errorf("%w: invalid reset phase %q or empty validator list", ErrResetValidation, part.Phase)
+		}
+		reset.phases = append(reset.phases, string(part.Phase))
+		for _, validator := range part.Validators {
+			if strings.TrimSpace(validator.ScriptName) == "" || strings.TrimSpace(validator.WorkflowName) == "" {
+				return nil, fmt.Errorf("%w: incomplete validator in phase %s", ErrResetValidation, part.Phase)
+			}
+			reset.cutoffs = append(reset.cutoffs, insertScreentestResetsArgs{
+				Scope: scope, DatacenterNodeIDs: args.DatacenterNodeIDs, ResetAt: args.ResetAt,
+				TestScriptName: validator.ScriptName, TestWorkflowName: testnames.NormalizeTestWorkflowName(validator.WorkflowName),
+				SuiteName: validator.SuiteName, ResetPhase: part.Phase,
+			})
+		}
+	}
+	return reset, nil
+}
+
+func (reset *preparedPhaseReset) apply(ctx context.Context, tx pgx.Tx) error {
+	args := reset.args
 	tenant, err := resolveTenantFromContext(ctx)
 	if err != nil {
 		return err
 	}
-	if _, err = getNodeStatesForUpdate(ctx, tx, args.DatacenterNodeIDs, scope); err != nil {
+	if _, err = getNodeStatesForUpdate(ctx, tx, args.DatacenterNodeIDs, reset.scope); err != nil {
 		return err
 	}
-	handoffs, err := GetNodeLastTransitions(ctx, tx, LatestHandoffArgs(scope, args.DatacenterNodeIDs))
+	handoffs, err := GetNodeLastTransitions(ctx, tx, LatestHandoffArgs(reset.scope, args.DatacenterNodeIDs))
 	if err != nil {
 		return err
 	}
@@ -66,61 +103,53 @@ func ResetDomainFromPhase(ctx context.Context, tx pgx.Tx, args ResetDomainFromPh
 		slices.Sort(away)
 		return fmt.Errorf("%w: outstanding breakfix handoff for %s; retry after the pipeline records the return", ErrResetValidation, strings.Join(away, ", "))
 	}
-	names := make([]string, 0, len(phases))
-	for _, part := range phases {
-		if !part.Phase.Valid() || part.Phase == PhaseNone || len(part.Validators) == 0 {
-			return fmt.Errorf("%w: invalid reset phase %q or empty validator list", ErrResetValidation, part.Phase)
-		}
-		names = append(names, string(part.Phase))
-		for _, validator := range part.Validators {
-			if strings.TrimSpace(validator.ScriptName) == "" || strings.TrimSpace(validator.WorkflowName) == "" {
-				return fmt.Errorf("%w: incomplete validator in phase %s", ErrResetValidation, part.Phase)
-			}
-			err = insertScreentestResets(ctx, tx, args.CreatedBy, insertScreentestResetsArgs{
-				Scope: scope, DatacenterNodeIDs: args.DatacenterNodeIDs, ResetAt: args.ResetAt,
-				TestScriptName: validator.ScriptName, TestWorkflowName: testnames.NormalizeTestWorkflowName(validator.WorkflowName),
-				SuiteName: validator.SuiteName, ResetPhase: part.Phase,
-			})
-			if err != nil {
-				return err
-			}
+	for _, cutoff := range reset.cutoffs {
+		if err = insertScreentestResets(ctx, tx, args.CreatedBy, cutoff); err != nil {
+			return err
 		}
 	}
-	target := phases[0].Phase
-	if err = InsertResetTransitions(ctx, tx, scope, args.DatacenterNodeIDs, args.DatacenterNodeHostnames, args.DomainName, "", args.CreatedBy, target, args.ResetAt); err != nil {
+	target := PhaseType(reset.phases[0])
+	if err = InsertResetTransitions(ctx, tx, reset.scope, args.DatacenterNodeIDs, args.DatacenterNodeHostnames, args.DomainName, "", args.CreatedBy, target, args.ResetAt); err != nil {
 		return err
 	}
-	return rewindNodeStateFromPhase(ctx, tx, tenant, scope, args.DatacenterNodeIDs, names, args.ResetAt)
+	return rewindNodeStateFromPhase(ctx, tx, tenant, reset.scope, args.DatacenterNodeIDs, reset.phases, args.ResetAt)
 }
 
-// ResetRegisteredDomainFromPhase resolves the registered spec and applies its cutoffs in one transaction.
+// ResetRegisteredDomainFromPhase prepares cutoffs from the registered spec before opening the write transaction.
 // The caller supplies the phase parser because the touchless spec package depends on pipeline.
 func ResetRegisteredDomainFromPhase(ctx context.Context, db txBeginner, args ResetDomainFromPhaseArgs, resolvePhasesToReset func(map[string]any, PhaseType) ([]PhaseValidators, error)) ([]string, error) {
+	registration, err := readRegisteredSpecByName(ctx, db, args.PipelineName, true)
+	if err != nil {
+		return nil, err
+	}
+	if registration == nil || registration.spec == nil {
+		return nil, fmt.Errorf("%w: no registered spec for pipeline %q", ErrResetValidation, args.PipelineName)
+	}
+	phases, err := resolvePhasesToReset(registration.spec, args.Phase)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrResetValidation, err)
+	}
+	reset, err := preparePhaseReset(args, registration.scope, phases)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	scope, spec, err := RegisteredSpecByName(ctx, tx, args.PipelineName)
+	current, err := readRegisteredSpecByName(ctx, tx, args.PipelineName, false)
 	if err != nil {
 		return nil, err
 	}
-	if spec == nil {
-		return nil, fmt.Errorf("%w: no registered spec for pipeline %q", ErrResetValidation, args.PipelineName)
+	if current == nil || current.scope != registration.scope || current.digest != registration.digest {
+		return nil, fmt.Errorf("pipeline %q registration changed while preparing phase reset", args.PipelineName)
 	}
-	phases, err := resolvePhasesToReset(spec, args.Phase)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrResetValidation, err)
-	}
-	if err = ResetDomainFromPhase(ctx, tx, args, scope, phases); err != nil {
+	if err = reset.apply(ctx, tx); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	names := make([]string, len(phases))
-	for i, part := range phases {
-		names[i] = string(part.Phase)
-	}
-	return names, nil
+	return reset.phases, nil
 }

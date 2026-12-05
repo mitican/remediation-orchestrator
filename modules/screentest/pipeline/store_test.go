@@ -5441,11 +5441,11 @@ func TestResetDomainFromPhaseAtomic(t *testing.T) {
 		DatacenterNodeHostnames: map[string]string{"early": "h1", "target": "h2", "later": "h3", "missing": "h4"},
 		CreatedBy:               "operator", ResetAt: at,
 	}
-	// A malformed second phase aborts after the first phase's inserts.
-	bad := slices.Clone(phases)
-	bad[1].Validators = nil
-	if err := applyTestPhaseReset(ctx, pool, args, scope, bad); !errors.Is(err, ErrResetValidation) {
-		t.Fatalf("invalid phase: %v", err)
+	// A missing marker hostname fails after the cutoffs have been inserted.
+	bad := args
+	bad.DatacenterNodeHostnames = map[string]string{"early": "h1"}
+	if err := applyTestPhaseReset(ctx, pool, bad, scope, phases); !errors.Is(err, ErrResetValidation) {
+		t.Fatalf("invalid reset marker: %v", err)
 	}
 	var partial int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid=$1`, tenant).Scan(&partial); err != nil || partial != 0 {
