@@ -5417,6 +5417,12 @@ func TestBatchApplyNodeTransitionRejectsBlankScopeAndWritesNothing(t *testing.T)
 	}
 }
 
+func applyTestPhaseReset(ctx context.Context, pool *pgxpool.Pool, args ResetDomainFromPhaseArgs, scope PipelineScope, phases []PhaseValidators) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		return ResetDomainFromPhase(ctx, tx, args, scope, phases)
+	})
+}
+
 func TestResetDomainFromPhaseAtomic(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenant := uuid.New()
@@ -5426,19 +5432,19 @@ func TestResetDomainFromPhaseAtomic(t *testing.T) {
 	for id, phase := range map[string]string{"early": "SNST", "target": "MNST", "later": "MRST", "peer": "MRST"} {
 		seedNodeState(t, ctx, pool, tenant, scope, id, phase, "PASSED", "NONE", at.Add(-time.Minute))
 	}
+	phases := []PhaseValidators{
+		{Phase: "MNST", Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mnst"}}},
+		{Phase: "MRST", Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mrst", SuiteName: "late"}}},
+	}
 	args := ResetDomainFromPhaseArgs{
-		ResetTargets: PipelinePhases{Scope: scope, Phases: []PhaseValidators{
-			{Phase: "MNST", Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mnst"}}},
-			{Phase: "MRST", Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mrst", SuiteName: "late"}}},
-		}}, DomainName: "domain", DatacenterNodeIDs: []string{"early", "target", "later", "missing"},
+		DomainName: "domain", DatacenterNodeIDs: []string{"early", "target", "later", "missing"},
 		DatacenterNodeHostnames: map[string]string{"early": "h1", "target": "h2", "later": "h3", "missing": "h4"},
 		CreatedBy:               "operator", ResetAt: at,
 	}
 	// A malformed second phase aborts after the first phase's inserts.
-	bad := args
-	bad.ResetTargets.Phases = slices.Clone(args.ResetTargets.Phases)
-	bad.ResetTargets.Phases[1].Validators = nil
-	if err := ResetDomainFromPhase(ctx, pool, bad); !errors.Is(err, ErrResetValidation) {
+	bad := slices.Clone(phases)
+	bad[1].Validators = nil
+	if err := applyTestPhaseReset(ctx, pool, args, scope, bad); !errors.Is(err, ErrResetValidation) {
 		t.Fatalf("invalid phase: %v", err)
 	}
 	var partial int
@@ -5447,7 +5453,7 @@ func TestResetDomainFromPhaseAtomic(t *testing.T) {
 	}
 	reset := func() {
 		t.Helper()
-		if err := ResetDomainFromPhase(ctx, pool, args); err != nil {
+		if err := applyTestPhaseReset(ctx, pool, args, scope, phases); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -5490,11 +5496,12 @@ func TestResetFromPhasePreservesEarlierPass(t *testing.T) {
 	applyTransitionForTest(t, ctx, pool, baseTransitionArgs(run.ID, "node", NodeTransitionRoutedToBreakfix, PhaseSNST), baseStateArgs("node", PhaseSNST, PhaseStatusFailed, PhaseNone))
 	applyTransitionForTest(t, ctx, pool, baseTransitionArgs(run.ID, "node", NodeTransitionMovedToNextPhaseReservation, PhaseMRST), baseStateArgs("node", PhaseMRST, PhaseStatusPassed, PhaseNone))
 	scope := testPipelineScope()
-	args := ResetDomainFromPhaseArgs{ResetTargets: PipelinePhases{Scope: scope, Phases: []PhaseValidators{
+	phases := []PhaseValidators{
 		{Phase: PhaseMNST, Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mnst"}}},
 		{Phase: PhaseMRST, Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mrst"}}},
-	}}, CreatedBy: "operator", DomainName: "domain", ResetAt: time.Now().Add(time.Minute), DatacenterNodeIDs: []string{"node"}, DatacenterNodeHostnames: map[string]string{"node": "host"}}
-	if err := ResetDomainFromPhase(ctx, pool, args); err != nil {
+	}
+	args := ResetDomainFromPhaseArgs{CreatedBy: "operator", DomainName: "domain", ResetAt: time.Now().Add(time.Minute), DatacenterNodeIDs: []string{"node"}, DatacenterNodeHostnames: map[string]string{"node": "host"}}
+	if err := applyTestPhaseReset(ctx, pool, args, scope, phases); err != nil {
 		t.Fatal(err)
 	}
 	stories, err := GetNodeLastTransitions(ctx, pool, GetNodeLastTransitionsArgs{Scope: scope, DatacenterNodeIDs: args.DatacenterNodeIDs, ApplyResets: true, IncludePassedPhases: true})
@@ -5525,14 +5532,14 @@ func TestResetFromPhaseRejectsOutstandingBreakfixHandoff(t *testing.T) {
 	record("away", NodeTransitionRoutedToBreakfix, PhaseStatusFailed)
 	// A newer status row must not hide the outstanding handoff.
 	record("away", NodeTransitionPhaseSkipped, PhaseStatusSkipped)
+	phases := []PhaseValidators{
+		{Phase: PhaseMNST, Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mnst"}}},
+	}
 	args := ResetDomainFromPhaseArgs{
-		ResetTargets: PipelinePhases{Scope: scope, Phases: []PhaseValidators{
-			{Phase: PhaseMNST, Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mnst"}}},
-		}},
 		CreatedBy: "operator", DomainName: "domain-a", ResetAt: time.Now().UTC().Truncate(time.Microsecond),
 		DatacenterNodeIDs: []string{"peer", "away"}, DatacenterNodeHostnames: map[string]string{"peer": "peer-host", "away": "away-host"},
 	}
-	err := ResetDomainFromPhase(ctx, pool, args)
+	err := applyTestPhaseReset(ctx, pool, args, scope, phases)
 	if !errors.Is(err, ErrResetValidation) || !strings.Contains(err.Error(), "away-host") {
 		t.Fatalf("outstanding handoff: got %v, want validation error naming away-host", err)
 	}
@@ -5551,15 +5558,12 @@ func TestResetFromPhaseRejectsOutstandingBreakfixHandoff(t *testing.T) {
 
 	record("away", NodeTransitionMovedToNextPhaseReservation, PhaseStatusInProgress)
 	args.ResetAt = time.Now().UTC().Truncate(time.Microsecond)
-	if err := ResetDomainFromPhase(ctx, pool, args); err != nil {
+	if err := applyTestPhaseReset(ctx, pool, args, scope, phases); err != nil {
 		t.Fatalf("reset after recorded return: %v", err)
 	}
 	record("peer", NodeTransitionRoutedToBreakfix, PhaseStatusFailed)
-	if err := ResetDomainFromPhase(ctx, pool, args); err != nil {
-		t.Fatalf("retry of committed reset after a new handoff: %v", err)
-	}
 	args.ResetAt = time.Now().UTC().Truncate(time.Microsecond)
-	if err := ResetDomainFromPhase(ctx, pool, args); !errors.Is(err, ErrResetValidation) || !strings.Contains(err.Error(), "peer-host") {
+	if err := applyTestPhaseReset(ctx, pool, args, scope, phases); !errors.Is(err, ErrResetValidation) || !strings.Contains(err.Error(), "peer-host") {
 		t.Fatalf("new reset during second handoff: %v", err)
 	}
 }

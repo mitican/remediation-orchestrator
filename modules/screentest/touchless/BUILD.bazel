@@ -325,6 +325,7 @@ go_test(
         "//validation/schemas/3.0.0:schema_go",
         "@com_github_burntsushi_toml//:toml",
         "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
         "@com_github_neilotoole_slogt//:slogt",
         "@io_temporal_go_api//common/v1:common",
         "@io_temporal_go_api//enums/v1:enums",

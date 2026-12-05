@@ -923,8 +923,7 @@ type Module struct {
 	getScreenTestStatusesByDatacenterNodeIDsFn temporalutil.ExecuteActivityFunc[history.GetScreenTestStatusesByDatacenterNodeIDsArgs, history.GetScreenTestStatusesByDatacenterNodeIDsResult]
 	getRunParticipantsFn                       temporalutil.ExecuteActivityFunc[history.GetRunParticipantsArgs, history.GetRunParticipantsResult]
 	getLatestHistoryEventsByRunFn              temporalutil.ExecuteActivityFunc[history.GetLatestHistoryEventsByRunArgs, history.GetLatestHistoryEventsByRunResult]
-	resolvePhaseResetFn                        temporalutil.ExecuteActivityFunc[phaseResetLookup, pipeline.PipelinePhases]
-	resetDomainFromPhaseFn                     temporalutil.ExecuteActivityFunc[pipeline.ResetDomainFromPhaseArgs, pipeline.ResetPipelineDomainResult]
+	resetDomainFromPhaseFn                     temporalutil.ExecuteActivityFunc[pipeline.ResetDomainFromPhaseArgs, []string]
 	resetPipelineDomainFn                      temporalutil.ExecuteActivityFunc[pipeline.ResetPipelineDomainArgs, pipeline.ResetPipelineDomainResult]
 	resetPipelineTestsFn                       temporalutil.ExecuteActivityFunc[pipeline.ResetPipelineTestsArgs, pipeline.ResetPipelineTestsResult]
 	applyNodeTransitionFn                      temporalutil.ExecuteActivityFunc[pipeline.ApplyNodeTransitionArgs, pipeline.ApplyNodeTransitionResult]
@@ -1657,8 +1656,7 @@ func NewModule(
 	// The batch transition activity resolves hostnames with the same resolver history writes
 	// use, so transitions and history rows attribute a hostname to the same registry node.
 	pipelineActivities := pipeline.NewActivities(pool, mainStore, hm.resolveDatacenterNodeIDsForHistory)
-	hm.resolvePhaseResetFn = temporalutil.RegisterActivity(w, "screentest", "resolve_phase_reset", ha.resolvePhaseReset, temporalutil.DefaultFastTimeout)
-	hm.resetDomainFromPhaseFn = temporalutil.RegisterActivity(w, "screentest", "reset_domain_from_phase", pipelineActivities.ResetDomainFromPhase, temporalutil.DefaultFastTimeout)
+	hm.resetDomainFromPhaseFn = temporalutil.RegisterActivity(w, "screentest", "reset_domain_from_phase", ha.resetDomainFromPhase, temporalutil.DefaultFastTimeout)
 	hm.resetPipelineDomainFn = temporalutil.RegisterActivity(w, "screentest", "reset_pipeline_domain",
 		pipelineActivities.ResetPipelineDomain, temporalutil.DefaultFastTimeout)
 	hm.resetPipelineTestsFn = temporalutil.RegisterActivity(w, "screentest", "reset_pipeline_domain_test",

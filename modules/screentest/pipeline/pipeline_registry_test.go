@@ -510,3 +510,31 @@ func TestRegisteredSpecByName(t *testing.T) {
 		t.Fatalf("active version: got %v, %v, %v; want the newest spec", got, spec, err)
 	}
 }
+
+func TestPhaseResetAllowsConcurrentScriptAndRegistrationUpdates(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	f := newRegistryFixture(t, pool)
+	if _, err := pool.Exec(f.ctx, `INSERT INTO tenants (uuid, id, status) VALUES (@id, @name, 'active')`, pgx.NamedArgs{"id": f.tenant, "name": "reset-" + f.tenant}); err != nil {
+		t.Fatal(err)
+	}
+	scope := PipelineScope{ScriptName: "reset.star", EntrypointName: "main"}
+	if err := RegisterPipeline(f.ctx, pool, tick(t, f.script(t, scope.ScriptName), scope, "reset", "first")); err != nil {
+		t.Fatal(err)
+	}
+	resolve := func(_ map[string]any, phase PhaseType) ([]PhaseValidators, error) {
+		for _, query := range []string{
+			`SELECT 1 FROM tenants WHERE uuid = @tenant FOR NO KEY UPDATE NOWAIT`,
+			`SELECT 1 FROM screentest_pipelines WHERE tenant_uuid = @tenant FOR NO KEY UPDATE NOWAIT`,
+		} {
+			if _, err := pool.Exec(f.ctx, query, pgx.NamedArgs{"tenant": f.tenant}); err != nil {
+				t.Errorf("acquiring concurrent writer lock: %v", err)
+			}
+		}
+		return []PhaseValidators{{Phase: phase, Validators: []Validator{{ScriptName: "test.star", WorkflowName: "validate"}}}}, nil
+	}
+	args := ResetDomainFromPhaseArgs{PipelineName: "reset", Phase: PhaseMNST, DomainName: "domain", DatacenterNodeIDs: []string{"node"}, CreatedBy: "operator", ResetAt: time.Now()}
+	_, err := ResetRegisteredDomainFromPhase(f.ctx, pool, args, resolve)
+	if err != nil {
+		t.Fatal(err)
+	}
+}

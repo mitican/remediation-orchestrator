@@ -5,6 +5,7 @@ package screentest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -18,26 +19,21 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/touchless"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 )
 
-type phaseResetLookup struct {
-	PipelineName string
-	Phase        pipeline.PhaseType
-}
-
-func (sta *screentestActivities) resolvePhaseReset(ctx context.Context, args phaseResetLookup) (*pipeline.PipelinePhases, error) {
-	scope, spec, err := pipeline.RegisteredSpecByName(ctx, sta.module.pool, args.PipelineName)
+func (sta *screentestActivities) resetDomainFromPhase(ctx context.Context, args pipeline.ResetDomainFromPhaseArgs) (*[]string, error) {
+	if actor := identity.FromContext(ctx); actor.Valid() {
+		args.CreatedBy = actor.ActorID
+	}
+	phases, err := pipeline.ResetRegisteredDomainFromPhase(ctx, sta.module.pool, args, resetPhasesFromSpec)
+	if errors.Is(err, pipeline.ErrResetValidation) {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if spec == nil {
-		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("no registered spec for pipeline %q", args.PipelineName), "InvalidArgument", nil)
-	}
-	phases, err := resetPhasesFromSpec(spec, args.Phase)
-	if err != nil {
-		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
-	}
-	return &pipeline.PipelinePhases{Scope: scope, Phases: phases}, nil
+	return &phases, nil
 }
 
 func resetPhasesFromSpec(raw map[string]any, target pipeline.PhaseType) ([]pipeline.PhaseValidators, error) {
@@ -134,13 +130,10 @@ func (m *Module) resetDomainFromPhase(ctx workflow.Context, name, nodes, phase s
 		return nil, fmt.Errorf("selected hostnames resolve to duplicate node IDs")
 	}
 	slices.Sort(ids)
-	resetTargets, err := m.resolvePhaseResetFn(ctx, phaseResetLookup{PipelineName: name, Phase: pipeline.PhaseType(phase)}).Get(ctx)
-	if err != nil {
-		return nil, err
-	}
 	at := workflow.Now(ctx).UTC().Truncate(time.Microsecond)
-	_, err = m.resetDomainFromPhaseFn(ctx, pipeline.ResetDomainFromPhaseArgs{
-		ResetTargets:            *resetTargets,
+	phases, err := m.resetDomainFromPhaseFn(ctx, pipeline.ResetDomainFromPhaseArgs{
+		PipelineName:            name,
+		Phase:                   pipeline.PhaseType(phase),
 		DomainName:              domain,
 		DatacenterNodeIDs:       ids,
 		DatacenterNodeHostnames: byID,
@@ -150,15 +143,11 @@ func (m *Module) resetDomainFromPhase(ctx workflow.Context, name, nodes, phase s
 	if err != nil {
 		return nil, err
 	}
-	phases := make([]string, len(resetTargets.Phases))
-	for i, part := range resetTargets.Phases {
-		phases[i] = string(part.Phase)
-	}
 	return map[string]any{
 		"pipeline_name":   name,
 		"domain_name":     domain,
 		"reset_hostnames": hosts,
-		"phases":          phases,
+		"phases":          *phases,
 		"reset_at":        at.Format(time.RFC3339Nano),
 	}, nil
 }

@@ -76,25 +76,16 @@ func runResetWithStore(t *testing.T, starBody string, pool *pgxpool.Pool, tenant
 	}
 
 	m := &Module{config: &ModuleConfig{}, nodeRegistryProvider: registry}
-	lookup := func(_ context.Context, args phaseResetLookup) (*pipeline.PipelinePhases, error) {
-		if args.PipelineName != "test" || args.Phase != "MNST" {
-			return nil, fmt.Errorf("unexpected lookup: %+v", args)
-		}
-		return &pipeline.PipelinePhases{Scope: pipeline.PipelineScope{ScriptName: "test.star", EntrypointName: "main"}, Phases: []pipeline.PhaseValidators{{Phase: "MNST"}, {Phase: "MRST"}}}, nil
-	}
-	write := func(_ context.Context, args pipeline.ResetDomainFromPhaseArgs) (*pipeline.ResetPipelineDomainResult, error) {
+	write := func(_ context.Context, args pipeline.ResetDomainFromPhaseArgs) (*[]string, error) {
 		run.phasesReset = append(run.phasesReset, args)
-		return &pipeline.ResetPipelineDomainResult{}, nil
+		return &[]string{"MNST", "MRST"}, nil
 	}
 	if pool != nil {
 		m.pool = pool
 		activities := &screentestActivities{module: m}
-		writer := pipeline.NewActivities(pool, nil, nil)
-		lookup = func(ctx context.Context, args phaseResetLookup) (*pipeline.PipelinePhases, error) {
-			return activities.resolvePhaseReset(tenantcontext.WithTenantUUIDInContext(ctx, tenant), args)
-		}
-		write = func(ctx context.Context, args pipeline.ResetDomainFromPhaseArgs) (*pipeline.ResetPipelineDomainResult, error) {
-			return writer.ResetDomainFromPhase(tenantcontext.WithTenantUUIDInContext(ctx, tenant), args)
+		write = func(ctx context.Context, args pipeline.ResetDomainFromPhaseArgs) (*[]string, error) {
+			run.phasesReset = append(run.phasesReset, args)
+			return activities.resetDomainFromPhase(tenantcontext.WithTenantUUIDInContext(ctx, tenant), args)
 		}
 	}
 	locations := func(_ context.Context, args getNodeLocationsArgs) (*getNodeLocationsResult, error) {
@@ -110,9 +101,7 @@ func runResetWithStore(t *testing.T, starBody string, pool *pgxpool.Pool, tenant
 	}
 	m.getNodeLocationsFn = temporalutil.NewExecuteActivityFunc("screentest", "locations", locations, temporalutil.DefaultFastTimeout)
 	env.RegisterActivityWithOptions(locations, activity.RegisterOptions{Name: "screentest/locations"})
-	m.resolvePhaseResetFn = temporalutil.NewExecuteActivityFunc("screentest", "lookup", lookup, temporalutil.DefaultFastTimeout)
 	m.resetDomainFromPhaseFn = temporalutil.NewExecuteActivityFunc("screentest", "reset_domain_from_phase", write, temporalutil.DefaultFastTimeout)
-	env.RegisterActivityWithOptions(lookup, activity.RegisterOptions{Name: "screentest/lookup"})
 	env.RegisterActivityWithOptions(write, activity.RegisterOptions{Name: "screentest/reset_domain_from_phase"})
 	m.getHostnamesInDomainFn = temporalutil.NewExecuteActivityFunc("screentest", "get_hostnames_in_domain", readFn, temporalutil.DefaultFastTimeout)
 	m.resetPipelineDomainFn = temporalutil.NewExecuteActivityFunc("screentest", "reset_pipeline_domain", resetDomainFn, temporalutil.DefaultFastTimeout)
@@ -232,7 +221,7 @@ func TestResetFromPhaseBinding(t *testing.T) {
 		t.Fatalf("reset: %+v", run)
 	}
 	got := run.phasesReset[0]
-	if !slices.Equal(got.DatacenterNodeIDs, []string{"dcn-1", "dcn-2"}) || got.DomainName != "d1" || got.ResetAt.IsZero() {
+	if got.PipelineName != "test" || got.Phase != "MNST" || !slices.Equal(got.DatacenterNodeIDs, []string{"dcn-1", "dcn-2"}) || got.DomainName != "d1" || got.ResetAt.IsZero() {
 		t.Fatalf("write: %+v", got)
 	}
 	run = call("d1r1T-[01-10],d1r1T-[16-18]")
@@ -280,14 +269,15 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 		}
 	}
 	activities := &screentestActivities{module: &Module{pool: pool}}
-	_, err := activities.resolvePhaseReset(ctx, phaseResetLookup{PipelineName: "test", Phase: "MNST"})
+	_, err := activities.resetDomainFromPhase(ctx, pipeline.ResetDomainFromPhaseArgs{PipelineName: "test", Phase: "MNST"})
 	var appErr *temporal.ApplicationError
 	if !errors.As(err, &appErr) || appErr.Type() != "InvalidArgument" || !appErr.NonRetryable() {
 		t.Fatalf("missing active registration: got %v, want non-retryable InvalidArgument", err)
 	}
 	register(spec)
 	script := "def main():\n    return screentest.pipeline_reset_from_phase('test', 'h[1-2]', phase='MNST')\n"
-	if run := runResetWithStore(t, script, pool, tenant); run.err != nil {
+	run := runResetWithStore(t, script, pool, tenant)
+	if run.err != nil {
 		t.Fatal(run.err)
 	}
 	var n int
@@ -302,13 +292,18 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 	if !errors.As(err, &appErr) || !appErr.NonRetryable() || !strings.Contains(err.Error(), "MNST") || !strings.Contains(err.Error(), "screen_test_different") {
 		t.Fatalf("changed MNST validator: got %v, want a non-retryable registration conflict naming the validator", err)
 	}
-	targets, err := activities.resolvePhaseReset(ctx, phaseResetLookup{PipelineName: "test", Phase: "MNST"})
+	// A retry uses the newly active version while keeping the original cutoff.
+	if err = pool.QueryRow(ctx, `INSERT INTO scripts (tenant_uuid, name, contents) VALUES ($1, $2, '# updated') RETURNING id`, tenant, scope.ScriptName).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	register(changed)
+	retry := run.phasesReset[0]
+	_, err = activities.resetDomainFromPhase(ctx, retry)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := pipeline.Validator{ScriptName: "screens.star", WorkflowName: "screen_test_second"}
-	if targets.Scope != scope || len(targets.Phases) != 1 || !slices.Equal(targets.Phases[0].Validators, []pipeline.Validator{want}) {
-		t.Fatalf("reset targets after rejected registration = %+v, want original MNST validator", targets)
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid=$1 AND reset_at=$2 AND reset_phase='MNST' AND test_workflow_name='screen_test_different'`, tenant, retry.ResetAt).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("expected two cutoffs for the new validator at the original reset time, got %d: %v", n, err)
 	}
 }
 
