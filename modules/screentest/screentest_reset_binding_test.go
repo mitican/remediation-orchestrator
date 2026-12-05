@@ -275,7 +275,7 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 		t.Fatalf("missing active registration: got %v, want non-retryable InvalidArgument", err)
 	}
 	register(spec)
-	script := "def main():\n    return screentest.pipeline_reset_from_phase('test', 'h[1-2]', phase='MNST')\n"
+	script := "def main():\n    return screentest.pipeline_reset_from_phase('test', 'h[1-2]', phase=' mnst ')\n"
 	run := runResetWithStore(t, script, pool, tenant)
 	if run.err != nil {
 		t.Fatal(run.err)

@@ -62,7 +62,8 @@ func resetPhasesFromSpec(raw map[string]any, target pipeline.PhaseType) ([]pipel
 var emptyHostlistElement = regexp.MustCompile(`(^|,|\[)\s*(,|\]|$)`)
 
 func (m *Module) resetDomainFromPhase(ctx workflow.Context, name, nodes, phase string) (map[string]any, error) {
-	if strings.TrimSpace(name) == "" || strings.TrimSpace(phase) == "" {
+	targetPhase := pipeline.NormalizePhaseToken(phase)
+	if strings.TrimSpace(name) == "" || targetPhase == "" {
 		return nil, fmt.Errorf("pipeline_name and phase are required")
 	}
 	if m.nodeRegistryProvider == nil || m.getHostnamesInDomainFn == nil {
@@ -133,7 +134,7 @@ func (m *Module) resetDomainFromPhase(ctx workflow.Context, name, nodes, phase s
 	at := workflow.Now(ctx).UTC().Truncate(time.Microsecond)
 	phases, err := m.resetDomainFromPhaseFn(ctx, pipeline.ResetDomainFromPhaseArgs{
 		PipelineName:            name,
-		Phase:                   pipeline.PhaseType(phase),
+		Phase:                   targetPhase,
 		DomainName:              domain,
 		DatacenterNodeIDs:       ids,
 		DatacenterNodeHostnames: byID,
