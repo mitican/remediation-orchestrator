@@ -52,6 +52,7 @@ func runResetWithStore(t *testing.T, starBody string, pool *pgxpool.Pool, tenant
 
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	registry := newMockNodeRegistryProvider().AddNode("", "h1", "dcn-1").AddNode("", "h2", "dcn-2")
+	registry.AddNode("", "remote", "dcn-3")
 	members := []string{"h1", "h2", "overlap", "unregistered"}
 	for i := 1; i <= 18; i++ {
 		host := fmt.Sprintf("d1r1T-%02d", i)
@@ -61,6 +62,9 @@ func runResetWithStore(t *testing.T, starBody string, pool *pgxpool.Pool, tenant
 	readFn := func(_ context.Context, args getHostnamesInDomainArgs) (*getHostnamesInDomainResult, error) {
 		run.domainReads = append(run.domainReads, args)
 		result := &getHostnamesInDomainResult{Hostnames: members, DomainName: "d1"}
+		if args.Hostname == "remote" {
+			return &getHostnamesInDomainResult{Hostnames: []string{"remote", "remote-peer"}, DomainName: "d2"}, nil
+		}
 		if args.ResolveRacks {
 			result.RackNames = []string{"r1"}
 		}
@@ -92,7 +96,7 @@ func runResetWithStore(t *testing.T, starBody string, pool *pgxpool.Pool, tenant
 		res := &getNodeLocationsResult{Locations: map[string]topology.NodeLocation{}}
 		for _, h := range args.Hostnames {
 			domain := "d1"
-			if h == "overlap" {
+			if h == "overlap" || h == "remote" {
 				domain = "d2"
 			}
 			res.Locations[h] = topology.NodeLocation{DomainName: domain}
@@ -214,14 +218,14 @@ func TestPipelineResetDomainTestBindingScopesTheResetToTheSuite(t *testing.T) {
 
 func TestResetFromPhaseBinding(t *testing.T) {
 	call := func(nodes string) resetBindingRun {
-		return runResetStarlark(t, fmt.Sprintf("def main():\n    result = screentest.pipeline_reset_from_phase('test', %q, phase='MNST')\n    if result['phases'] != ['MNST', 'MRST']:\n        fail('unexpected reset result')\n", nodes))
+		return runResetStarlark(t, fmt.Sprintf("def main():\n    result = screentest.pipeline_reset_from_phase('test', %q, phase='MNST')\n    if 'domain_name' in result or result['phases'] != ['MNST', 'MRST']:\n        fail('unexpected reset result')\n", nodes))
 	}
 	run := call("h[1-2],h1")
 	if run.err != nil || len(run.phasesReset) != 1 {
 		t.Fatalf("reset: %+v", run)
 	}
 	got := run.phasesReset[0]
-	if got.PipelineName != "test" || got.Phase != "MNST" || !slices.Equal(got.DatacenterNodeIDs, []string{"dcn-1", "dcn-2"}) || got.DomainName != "d1" || got.ResetAt.IsZero() {
+	if got.PipelineName != "test" || got.Phase != "MNST" || !slices.Equal(got.DatacenterNodeIDs, []string{"dcn-1", "dcn-2"}) || got.DomainByHostname["h1"] != "d1" || got.DomainByHostname["h2"] != "d1" || got.ResetAt.IsZero() {
 		t.Fatalf("write: %+v", got)
 	}
 	run = call("d1r1T-[01-10],d1r1T-[16-18]")
@@ -275,7 +279,11 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 		t.Fatalf("missing active registration: got %v, want non-retryable InvalidArgument", err)
 	}
 	register(spec)
-	script := "def main():\n    return screentest.pipeline_reset_from_phase('test', 'h[1-2]', phase=' mnst ')\n"
+	script := `def main():
+    result = screentest.pipeline_reset_from_phase(pipeline_name="test", nodes="remote,h1,remote", phase=" mnst ", allow_cross_domain=True)
+    if sorted(result.keys()) != ["phases", "pipeline_name", "reset_at", "reset_hostnames"] or result["reset_hostnames"] != ["h1", "remote"]:
+        fail("unexpected reset result: %s" % result)
+`
 	run := runResetWithStore(t, script, pool, tenant)
 	if run.err != nil {
 		t.Fatal(run.err)
@@ -283,6 +291,11 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 	var n int
 	if err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid=$1 AND reset_phase='MNST' AND test_workflow_name='screen_test_second'`, tenant).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("expected two active-version cutoffs, got %d: %v", n, err)
+	}
+	var markers []string
+	if err = pool.QueryRow(ctx, `SELECT array_agg(hostname || '/' || domain_name ORDER BY hostname)
+		FROM screentest_pipeline_node_transitions WHERE tenant_uuid=$1 AND transition_type='RESET'`, tenant).Scan(&markers); err != nil || !slices.Equal(markers, []string{"h1/d1", "remote/d2"}) {
+		t.Fatalf("reset markers = %v, %v", markers, err)
 	}
 	// Schedule variants can tune thresholds and spell the same validator either way.
 	register([]byte(strings.NewReplacer(`"min_nodes":1`, `"min_nodes":3`, `"second"`, `"screen_test_second"`).Replace(string(spec))))

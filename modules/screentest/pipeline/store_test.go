@@ -5536,7 +5536,7 @@ func TestResetFromPhaseRejectsOutstandingBreakfixHandoff(t *testing.T) {
 		{Phase: PhaseMNST, Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mnst"}}},
 	}
 	args := ResetDomainFromPhaseArgs{
-		CreatedBy: "operator", DomainName: "domain-a", ResetAt: time.Now().UTC().Truncate(time.Microsecond),
+		CreatedBy: "operator", DomainByHostname: map[string]string{"peer-host": "domain-a", "away-host": "domain-b"}, ResetAt: time.Now().UTC().Truncate(time.Microsecond),
 		DatacenterNodeIDs: []string{"peer", "away"}, DatacenterNodeHostnames: map[string]string{"peer": "peer-host", "away": "away-host"},
 	}
 	err := applyTestPhaseReset(ctx, pool, args, scope, phases)

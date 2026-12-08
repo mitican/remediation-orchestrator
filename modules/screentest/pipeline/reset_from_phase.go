@@ -6,6 +6,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -25,7 +26,8 @@ type PhaseValidators struct {
 type ResetDomainFromPhaseArgs struct {
 	PipelineName            string
 	Phase                   PhaseType
-	DomainName              string
+	DomainName              string // Single-domain payloads recorded before cross-domain resets.
+	DomainByHostname        map[string]string
 	DatacenterNodeIDs       []string
 	DatacenterNodeHostnames map[string]string
 	CreatedBy               string
@@ -43,20 +45,32 @@ func ResetDomainFromPhase(ctx context.Context, tx pgx.Tx, args ResetDomainFromPh
 }
 
 type preparedPhaseReset struct {
-	args    ResetDomainFromPhaseArgs
-	scope   PipelineScope
-	phases  []string
-	cutoffs []insertScreentestResetsArgs
+	args          ResetDomainFromPhaseArgs
+	scope         PipelineScope
+	phases        []string
+	cutoffs       []insertScreentestResetsArgs
+	nodesByDomain map[string][]string
 }
 
 func preparePhaseReset(args ResetDomainFromPhaseArgs, scope PipelineScope, phases []PhaseValidators) (*preparedPhaseReset, error) {
 	if err := scope.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrResetValidation, err)
 	}
-	if strings.TrimSpace(args.DomainName) == "" || strings.TrimSpace(args.CreatedBy) == "" || args.ResetAt.IsZero() || len(args.DatacenterNodeIDs) == 0 || len(phases) == 0 {
-		return nil, fmt.Errorf("%w: domain, actor, reset time, nodes and phases are required", ErrResetValidation)
+	if strings.TrimSpace(args.CreatedBy) == "" || args.ResetAt.IsZero() || len(args.DatacenterNodeIDs) == 0 || len(phases) == 0 {
+		return nil, fmt.Errorf("%w: actor, reset time, nodes and phases are required", ErrResetValidation)
 	}
 	reset := &preparedPhaseReset{args: args, scope: scope, phases: make([]string, 0, len(phases))}
+	reset.nodesByDomain = make(map[string][]string)
+	for _, id := range args.DatacenterNodeIDs {
+		domain := args.DomainName
+		if args.DomainByHostname != nil {
+			domain = args.DomainByHostname[args.DatacenterNodeHostnames[id]]
+		}
+		if strings.TrimSpace(domain) == "" {
+			return nil, fmt.Errorf("%w: missing topology domain for node %q", ErrResetValidation, id)
+		}
+		reset.nodesByDomain[domain] = append(reset.nodesByDomain[domain], id)
+	}
 	for _, part := range phases {
 		if !part.Phase.Valid() || part.Phase == PhaseNone || len(part.Validators) == 0 {
 			return nil, fmt.Errorf("%w: invalid reset phase %q or empty validator list", ErrResetValidation, part.Phase)
@@ -109,8 +123,10 @@ func (reset *preparedPhaseReset) apply(ctx context.Context, tx pgx.Tx) error {
 		}
 	}
 	target := PhaseType(reset.phases[0])
-	if err = InsertResetTransitions(ctx, tx, reset.scope, args.DatacenterNodeIDs, args.DatacenterNodeHostnames, args.DomainName, "", args.CreatedBy, target, args.ResetAt); err != nil {
-		return err
+	for _, domain := range slices.Sorted(maps.Keys(reset.nodesByDomain)) {
+		if err = InsertResetTransitions(ctx, tx, reset.scope, reset.nodesByDomain[domain], args.DatacenterNodeHostnames, domain, "", args.CreatedBy, target, args.ResetAt); err != nil {
+			return err
+		}
 	}
 	return rewindNodeStateFromPhase(ctx, tx, tenant, reset.scope, args.DatacenterNodeIDs, reset.phases, args.ResetAt)
 }

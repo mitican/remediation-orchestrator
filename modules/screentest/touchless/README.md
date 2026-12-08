@@ -560,7 +560,9 @@ route) when they judge.
 resets progress for those five hosts from MNST onward, including MNST itself and every successor
 in the registered spec. The reset uses the active script version's newest spec.
 Until that version registers one, it uses the pipeline's most recently recorded spec.
-All hosts must belong to one topology domain. If any
+By default all selected hosts must belong to one topology domain. Pass
+`allow_cross_domain=True` to reset the listed hosts across domains in one transaction.
+The result contains `pipeline_name`, `phases`, `reset_hostnames`, and `reset_at`. If any
 selected host has an outstanding breakfix handoff, the whole reset is rejected.
 Retry after the pipeline records the host's return. A host still working on a
 prerequisite finishes it first. Test events timestamped at

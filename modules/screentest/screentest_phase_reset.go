@@ -61,7 +61,7 @@ func resetPhasesFromSpec(raw map[string]any, target pipeline.PhaseType) ([]pipel
 // explicit selection must either resolve in full or fail before any writes.
 var emptyHostlistElement = regexp.MustCompile(`(^|,|\[)\s*(,|\]|$)`)
 
-func (m *Module) resetDomainFromPhase(ctx workflow.Context, name, nodes, phase string) (map[string]any, error) {
+func (m *Module) resetDomainFromPhase(ctx workflow.Context, name, nodes, phase string, allowCrossDomain bool) (map[string]any, error) {
 	targetPhase := pipeline.NormalizePhaseToken(phase)
 	if strings.TrimSpace(name) == "" || targetPhase == "" {
 		return nil, fmt.Errorf("pipeline_name and phase are required")
@@ -69,7 +69,7 @@ func (m *Module) resetDomainFromPhase(ctx workflow.Context, name, nodes, phase s
 	if m.nodeRegistryProvider == nil || m.getHostnamesInDomainFn == nil {
 		return nil, fmt.Errorf("node registry and topology providers are required")
 	}
-	hosts, domain, err := m.selectResetHosts(ctx, nodes)
+	hosts, domains, err := m.selectResetHosts(ctx, nodes, allowCrossDomain)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func (m *Module) resetDomainFromPhase(ctx workflow.Context, name, nodes, phase s
 	phases, err := m.resetDomainFromPhaseFn(ctx, pipeline.ResetDomainFromPhaseArgs{
 		PipelineName:            name,
 		Phase:                   targetPhase,
-		DomainName:              domain,
+		DomainByHostname:        domains,
 		DatacenterNodeIDs:       ids,
 		DatacenterNodeHostnames: byID,
 		CreatedBy:               resolveResetCreatedBy(ctx),
@@ -92,66 +92,70 @@ func (m *Module) resetDomainFromPhase(ctx workflow.Context, name, nodes, phase s
 	}
 	return map[string]any{
 		"pipeline_name":   name,
-		"domain_name":     domain,
 		"reset_hostnames": hosts,
 		"phases":          *phases,
 		"reset_at":        at.Format(time.RFC3339Nano),
 	}, nil
 }
 
-func (m *Module) selectResetHosts(ctx workflow.Context, nodes string) ([]string, string, error) {
+func (m *Module) selectResetHosts(ctx workflow.Context, nodes string, allowCrossDomain bool) ([]string, map[string]string, error) {
 	if emptyHostlistElement.MatchString(nodes) {
-		return nil, "", fmt.Errorf("nodes must be a nonempty Slurm hostlist without empty elements")
+		return nil, nil, fmt.Errorf("nodes must be a nonempty Slurm hostlist without empty elements")
 	}
 	seq, err := slurmutil.EnumerateNodeList(nodes)
 	if err != nil {
-		return nil, "", fmt.Errorf("invalid nodes: %w", err)
+		return nil, nil, fmt.Errorf("invalid nodes: %w", err)
 	}
-	// The first host bounds expansion by real domain membership, even for a
-	// mistyped range with millions of hosts. Only explicit members become targets.
-	var domain string
-	var members map[string]bool
-	selected := map[string]bool{}
+	// Bound expansion by known topology members so a mistyped range fails
+	// on its first unknown host. Only explicit hosts become reset targets.
+	var firstDomain string
+	members := map[string]bool{}
+	selected := map[string]string{}
 	for host := range seq {
-		if members == nil {
+		if !members[host] {
+			if firstDomain != "" && !allowCrossDomain {
+				return nil, nil, fmt.Errorf("a phase reset allows only one domain, and host %q is outside domain %q", host, firstDomain)
+			}
 			res, domainErr := m.getHostnamesInDomainFn(ctx, getHostnamesInDomainArgs{Hostname: host, RequireDomainName: true}).Get(ctx)
 			if domainErr != nil {
-				return nil, "", fmt.Errorf("resolve domain for %q: %w", host, domainErr)
+				return nil, nil, fmt.Errorf("resolve domain for %q: %w", host, domainErr)
 			}
 			if res == nil || strings.TrimSpace(res.DomainName) == "" {
-				return nil, "", fmt.Errorf("no topology domain for %q", host)
+				return nil, nil, fmt.Errorf("no topology domain for %q", host)
 			}
-			domain = res.DomainName
-			members = make(map[string]bool, len(res.Hostnames))
+			if firstDomain == "" {
+				firstDomain = res.DomainName
+			}
 			for _, member := range res.Hostnames {
 				members[member] = true
 			}
+			if !members[host] {
+				return nil, nil, fmt.Errorf("host %q is outside its reported domain %q", host, res.DomainName)
+			}
 		}
-		if !members[host] {
-			return nil, "", fmt.Errorf("a phase reset allows only one domain, and host %q is outside domain %q", host, domain)
-		}
-		selected[host] = true
+		selected[host] = ""
 	}
 	if len(selected) == 0 {
-		return nil, "", fmt.Errorf("nodes selected no hosts")
+		return nil, nil, fmt.Errorf("nodes selected no hosts")
 	}
 	hosts := slices.Sorted(maps.Keys(selected))
 	// Some topology providers list a host in multiple domains. Verify the
 	// canonical location of each selected host before writing.
 	locations, err := m.NodeLocations(ctx, hosts)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 	for _, host := range hosts {
 		location, ok := locations[host]
 		if !ok || location.DomainName == "" {
-			return nil, "", fmt.Errorf("no topology domain for %q", host)
+			return nil, nil, fmt.Errorf("no topology domain for %q", host)
 		}
-		if location.DomainName != domain {
-			return nil, "", fmt.Errorf("selection spans domains %q and %q (host %q), but a phase reset allows only one domain", domain, location.DomainName, host)
+		if !allowCrossDomain && location.DomainName != firstDomain {
+			return nil, nil, fmt.Errorf("selection spans domains %q and %q (host %q), but a phase reset allows only one domain", firstDomain, location.DomainName, host)
 		}
+		selected[host] = location.DomainName
 	}
-	return hosts, domain, nil
+	return hosts, selected, nil
 }
 
 func (m *Module) resolveRequiredResetTargets(ctx workflow.Context, hosts []string) ([]string, map[string]string, error) {
