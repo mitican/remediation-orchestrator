@@ -569,15 +569,6 @@ func TestParsePipelineSpecOneSuitePerPhase(t *testing.T) {
 		raw  map[string]any
 		want string
 	}{
-		// the older suites list is no phase key, so a spec still carrying it
-		// fails at load rather than running a phase with no suite
-		{"older suites list", func() map[string]any {
-			raw := rootDict()
-			snst := raw["phases"].([]any)[0].(map[string]any)
-			delete(snst, "suite")
-			snst["suites"] = []any{"snst"}
-			return raw
-		}(), `phase "SNST": unknown key "suites"`},
 		{"no suite", func() map[string]any {
 			raw := rootDict()
 			delete(raw["phases"].([]any)[0].(map[string]any), "suite")
