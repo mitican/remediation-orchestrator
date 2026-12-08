@@ -1027,7 +1027,7 @@ func (sta *screentestActivities) getHostnamesInDomain(ctx context.Context, args 
 }
 
 func domainLookupError(message string, err error) error {
-	if errors.Is(err, topology.ErrNoDomainForHostname) {
+	if errors.Is(err, topology.ErrNoDomainForHostname) || errors.Is(err, topology.ErrRackNamingNotConfigured) {
 		return temporal.NewNonRetryableApplicationError(message, "InvalidArgument", err)
 	}
 	return fmt.Errorf("%s: %w", message, err)

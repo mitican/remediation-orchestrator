@@ -1137,13 +1137,14 @@ func TestGetHostnamesInDomainDomainNamePolicy(t *testing.T) {
 func TestGetHostnamesInDomainLookupErrors(t *testing.T) {
 	top := &topology.Topology{Blocks: []*topology.Block{topology.NewBlock(0, "block", "", []string{"node01"})}}
 	for _, tc := range []struct {
-		name     string
-		provider *mockTopologyProvider
-		hostname string
-		missing  bool
+		name         string
+		provider     *mockTopologyProvider
+		hostname     string
+		nonRetryable bool
 	}{
 		{"missing membership", &mockTopologyProvider{topology: top}, "unknown", true},
 		{"missing domain name", &mockTopologyProvider{topology: top}, "node01", true},
+		{"rack naming not configured", &mockTopologyProvider{topology: top, domainNameNotConfigured: true}, "node01", true},
 		{"membership lookup unavailable", &mockTopologyProvider{shouldError: true, errorMessage: "provider unavailable"}, "node01", false},
 		{"domain name lookup unavailable", &mockTopologyProvider{topology: top, domainNameErr: errors.New("provider unavailable")}, "node01", false},
 	} {
@@ -1154,7 +1155,7 @@ func TestGetHostnamesInDomainLookupErrors(t *testing.T) {
 				t.Fatalf("expected an error identifying %q, got %v", tc.hostname, err)
 			}
 			var appErr *temporal.ApplicationError
-			if tc.missing {
+			if tc.nonRetryable {
 				if !errors.As(err, &appErr) || !appErr.NonRetryable() || appErr.Type() != "InvalidArgument" {
 					t.Fatalf("expected non-retryable InvalidArgument, got %v", err)
 				}
