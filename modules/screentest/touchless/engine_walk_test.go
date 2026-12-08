@@ -241,6 +241,7 @@ func TestOwedPhaseCreditedSettlement(t *testing.T) {
 // status read over real pre-reset passes so a stale downstream pass would
 // visibly carry the host past the requested phase.
 func TestNextTickAfterResetFromPhase(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 	tenant := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenant.String())

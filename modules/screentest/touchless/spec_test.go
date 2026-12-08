@@ -1234,6 +1234,7 @@ func TestParseSuiteInvocationCriterionThresholdValues(t *testing.T) {
 }
 
 func TestPipelinePhaseChain(t *testing.T) {
+	t.Parallel()
 	raw := rootDict()
 	phases := raw["phases"].([]any)
 	phases[0], phases[1] = phases[1], phases[0]

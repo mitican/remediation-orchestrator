@@ -10,6 +10,7 @@ import (
 )
 
 func TestCompareRegisteredSpecs(t *testing.T) {
+	t.Parallel()
 	const first = `{"name":"SNST","suites":["smoke","load"],"on_pass":{"to":"MNST"}}`
 	const last = `{"name":"MNST","suites":["multi"],"on_pass":{"to_role":"healthy"}}`
 	const spec = `{"phases":[` + first + `,` + last + `],"suites":{

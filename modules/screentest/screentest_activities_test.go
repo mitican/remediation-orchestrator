@@ -1135,6 +1135,7 @@ func TestGetHostnamesInDomainDomainNamePolicy(t *testing.T) {
 }
 
 func TestGetHostnamesInDomainLookupErrors(t *testing.T) {
+	t.Parallel()
 	top := &topology.Topology{Blocks: []*topology.Block{topology.NewBlock(0, "block", "", []string{"node01"})}}
 	for _, tc := range []struct {
 		name         string

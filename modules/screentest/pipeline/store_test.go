@@ -5423,8 +5423,21 @@ func applyTestPhaseReset(ctx context.Context, pool *pgxpool.Pool, args ResetDoma
 	})
 }
 
-func TestResetDomainFromPhaseAtomic(t *testing.T) {
+func TestResetFromPhase(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
+	for name, test := range map[string]func(*testing.T, *pgxpool.Pool){
+		"atomic reset":                         testResetDomainFromPhaseAtomic,
+		"preserves earlier pass":               testResetFromPhasePreservesEarlierPass,
+		"rejects outstanding breakfix handoff": testResetFromPhaseRejectsOutstandingBreakfixHandoff,
+	} {
+		t.Run(name, func(t *testing.T) {
+			test(t, pool)
+		})
+	}
+}
+
+func testResetDomainFromPhaseAtomic(t *testing.T, pool *pgxpool.Pool) {
 	tenant := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenant.String())
 	scope := PipelineScope{ScriptName: "reset.star", EntrypointName: "main"}
@@ -5483,8 +5496,7 @@ func TestResetDomainFromPhaseAtomic(t *testing.T) {
 	}
 }
 
-func TestResetFromPhasePreservesEarlierPass(t *testing.T) {
-	pool := dbtest.NewMaestroTestDB(t)
+func testResetFromPhasePreservesEarlierPass(t *testing.T, pool *pgxpool.Pool) {
 	tenant := uuid.New()
 	ctx := ctxWithTenant(t, tenant)
 	run := createPipelineRun(t, ctx, pool, tenant, "reset-pass")
@@ -5518,8 +5530,7 @@ func TestResetFromPhasePreservesEarlierPass(t *testing.T) {
 	}
 }
 
-func TestResetFromPhaseRejectsOutstandingBreakfixHandoff(t *testing.T) {
-	pool := dbtest.NewMaestroTestDB(t)
+func testResetFromPhaseRejectsOutstandingBreakfixHandoff(t *testing.T, pool *pgxpool.Pool) {
 	tenant := uuid.New()
 	ctx := ctxWithTenant(t, tenant)
 	run := createPipelineRun(t, ctx, pool, tenant, "breakfix-reset")

@@ -217,6 +217,7 @@ func TestPipelineResetDomainTestBindingScopesTheResetToTheSuite(t *testing.T) {
 }
 
 func TestResetFromPhaseBinding(t *testing.T) {
+	t.Parallel()
 	call := func(nodes string) resetBindingRun {
 		return runResetStarlark(t, fmt.Sprintf("def main():\n    result = screentest.pipeline_reset_from_phase('test', 'MNST', %q)\n    if 'domain_name' in result or result['phases'] != ['MNST', 'MRST']:\n        fail('unexpected reset result')\n", nodes))
 	}
@@ -254,6 +255,7 @@ func TestResetFromPhaseBinding(t *testing.T) {
 }
 
 func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 	tenant := uuid.NewString()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenant)
@@ -321,6 +323,7 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 }
 
 func TestResetFromPhaseSharedValidator(t *testing.T) {
+	t.Parallel()
 	raw := map[string]any{
 		"name":   "test",
 		"suites": map[string]any{},

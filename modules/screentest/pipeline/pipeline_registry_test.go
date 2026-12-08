@@ -21,8 +21,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
-// registryFixture is one tenant in the file's shared database, so parallel
-// tests stay isolated without a database each
+// Each case has its own tenant so it can reuse pipeline names in the shared database.
 type registryFixture struct {
 	pool   *pgxpool.Pool
 	tenant string
@@ -129,10 +128,10 @@ func TestPipelineRegistry(t *testing.T) {
 		"failed registry read is not a validation error":     testFailedRegistryReadIsNotAValidationError,
 		"threshold override phases come from the spec":       testThresholdOverridePhasesComeFromTheSpec,
 		"threshold override dangles against the active spec": testThresholdOverrideDanglesAgainstTheActiveSpec,
+		"looks up the registered spec by name":               testRegisteredSpecByName,
+		"phase reset retries changed registration":           testPhaseResetRetriesChangedRegistration,
 	} {
-		name, test := name, test
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			test(t, newRegistryFixture(t, pool))
 		})
 	}
@@ -483,46 +482,33 @@ func testThresholdOverrideDanglesAgainstTheActiveSpec(t *testing.T, f *registryF
 	}
 }
 
-func TestRegisteredSpecByName(t *testing.T) {
-	pool := dbtest.NewMaestroTestDB(t)
-	tenant := uuid.NewString()
-	if _, err := pool.Exec(t.Context(), `INSERT INTO tenants (uuid,id,status) VALUES ($1,$2,'active')`, tenant, "registry-"+tenant); err != nil {
-		t.Fatal(err)
-	}
-	f := registryFixture{pool: pool, tenant: tenant, ctx: tenantcontext.WithTenantUUIDInContext(t.Context(), tenant)}
+func testRegisteredSpecByName(t *testing.T, f *registryFixture) {
+	f.activeTenant(t)
 	scope := PipelineScope{ScriptName: "versioned.star", EntrypointName: "main"}
 	register := func(id uuid.UUID, knob string) {
 		t.Helper()
-		if err := RegisterPipeline(f.ctx, pool, tick(t, id, scope, "versioned", knob)); err != nil {
-			t.Fatal(err)
-		}
+		f.register(t, tick(t, id, scope, "versioned", knob))
 	}
 	register(f.script(t, scope.ScriptName), "old")
 	active := f.script(t, scope.ScriptName)
-	if got, spec, err := RegisteredSpecByName(f.ctx, pool, "versioned"); err != nil || got != scope || spec["knob"] != "old" {
+	if got, spec, err := RegisteredSpecByName(f.ctx, f.pool, "versioned"); err != nil || got != scope || spec["knob"] != "old" {
 		t.Fatalf("before the active version registers: got %v, %v, %v; want the last registered spec", got, spec, err)
 	}
 	register(active, "first")
 	register(active, "second")
 	register(active, "first")
-	got, spec, err := RegisteredSpecByName(f.ctx, pool, "versioned")
+	got, spec, err := RegisteredSpecByName(f.ctx, f.pool, "versioned")
 	if err != nil || got != scope || spec["knob"] != "second" {
 		t.Fatalf("active version: got %v, %v, %v; want the newest spec", got, spec, err)
 	}
 }
 
-func TestPhaseResetRetriesChangedRegistration(t *testing.T) {
-	pool := dbtest.NewMaestroTestDB(t)
-	f := newRegistryFixture(t, pool)
-	if _, err := pool.Exec(f.ctx, `INSERT INTO tenants (uuid, id, status) VALUES (@id, @name, 'active')`, pgx.NamedArgs{"id": f.tenant, "name": "reset-" + f.tenant}); err != nil {
-		t.Fatal(err)
-	}
+func testPhaseResetRetriesChangedRegistration(t *testing.T, f *registryFixture) {
+	f.activeTenant(t)
 	scope := PipelineScope{ScriptName: "reset.star", EntrypointName: "main"}
-	if err := RegisterPipeline(f.ctx, pool, tick(t, f.script(t, scope.ScriptName), scope, "reset", "first")); err != nil {
-		t.Fatal(err)
-	}
+	f.register(t, tick(t, f.script(t, scope.ScriptName), scope, "reset", "first"))
 	args := ResetDomainFromPhaseArgs{PipelineName: "reset", Phase: PhaseMNST, DomainName: "domain", DatacenterNodeIDs: []string{"node"}, CreatedBy: "operator", ResetAt: time.Now()}
-	beforeWrite := &failNthBegin{txBeginner: pool, failOn: 1}
+	beforeWrite := &failNthBegin{txBeginner: f.pool, failOn: 1}
 	_, err := ResetRegisteredDomainFromPhase(f.ctx, beforeWrite, args, func(_ map[string]any, phase PhaseType) ([]PhaseValidators, error) {
 		return []PhaseValidators{{Phase: phase, Validators: []Validator{{ScriptName: "test.star"}}}}, nil
 	})
@@ -532,20 +518,18 @@ func TestPhaseResetRetriesChangedRegistration(t *testing.T) {
 	resolve := func(spec map[string]any, phase PhaseType) ([]PhaseValidators, error) {
 		knob := spec["knob"].(string)
 		if knob == "first" {
-			if registerErr := RegisterPipeline(f.ctx, pool, tick(t, f.script(t, scope.ScriptName), scope, "reset", "second")); registerErr != nil {
-				t.Fatal(registerErr)
-			}
+			f.register(t, tick(t, f.script(t, scope.ScriptName), scope, "reset", "second"))
 		}
 		return []PhaseValidators{{Phase: phase, Validators: []Validator{{ScriptName: "test.star", WorkflowName: knob}}}}, nil
 	}
-	_, err = ResetRegisteredDomainFromPhase(f.ctx, pool, args, resolve)
+	_, err = ResetRegisteredDomainFromPhase(f.ctx, f.pool, args, resolve)
 	if err == nil || errors.Is(err, ErrResetValidation) || !strings.Contains(err.Error(), "changed") {
 		t.Fatalf("spec changed during preparation: got %v, want a retryable conflict", err)
 	}
-	if _, err = ResetRegisteredDomainFromPhase(f.ctx, pool, args, resolve); err != nil {
+	if _, err = ResetRegisteredDomainFromPhase(f.ctx, f.pool, args, resolve); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := pool.Query(f.ctx, `SELECT test_workflow_name FROM screentest_pipeline_resets WHERE tenant_uuid = @tenant`, pgx.NamedArgs{"tenant": f.tenant})
+	rows, err := f.pool.Query(f.ctx, `SELECT test_workflow_name FROM screentest_pipeline_resets WHERE tenant_uuid = @tenant`, pgx.NamedArgs{"tenant": f.tenant})
 	if err != nil {
 		t.Fatal(err)
 	}
