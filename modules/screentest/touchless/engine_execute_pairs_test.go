@@ -19,8 +19,10 @@ import (
 
 // a pair dispatch in available mode has floor one over the combined cohort
 func TestPlanDispatchPairFloor(t *testing.T) {
-	phase := phaseSpec{Name: "MNST", Role: "screening", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 2,
-		Suite: suite{ScriptName: "st", WorkflowName: "mnst"}}
+	phase := phaseSpec{
+		Name: "MNST", Role: "screening", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 2,
+		Suite: suite{ScriptName: "st", WorkflowName: "mnst"},
+	}
 	first := &dueLaunches{
 		cohort:        []NodeRef{{Hostname: "n1"}, {Hostname: "n2"}},
 		launchReasons: map[string]string{"n1": "retry"},
@@ -313,8 +315,10 @@ func TestPlanDispatchesComposesAnyLabel(t *testing.T) {
 		due[group] = &dueLaunches{cohort: []NodeRef{{Hostname: "h-" + group, Rack: "rk-" + group}}}
 	}
 	labelOf := map[string]string{"g1": "rack-r1", "g2": "rack-r1", "g3": "rack-r2"}
-	phase := phaseSpec{Name: "FAST_IN_RACK", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 1, LaunchUnit: groupingUnitRack,
-		Suite: suite{ScriptName: "st", WorkflowName: "fast_in_rack"}}
+	phase := phaseSpec{
+		Name: "FAST_IN_RACK", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 1, LaunchUnit: groupingUnitRack,
+		Suite: suite{ScriptName: "st", WorkflowName: "fast_in_rack"},
+	}
 
 	batches, waiting, err := planDispatches(phase, []string{"g3", "g2", "g1"}, labelOf, due, 1)
 	if err != nil {
