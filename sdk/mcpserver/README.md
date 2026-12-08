@@ -142,6 +142,27 @@ Get breakfix and state history for multiple nodes in one request. Equivalent to 
 
 - **Mock behavior:** Returns mock data per identifier; identifier `unknown-node` returns an error to demonstrate partial success.
 
+## Tool: `node_status`
+
+Get the most recent history events of one node, newest first. The tool reads the same records as `GET /api/v1/history/query?hostname=<node_id>&sort_by=occurred_at&sort_order=desc`.
+
+### Request (MCP arguments)
+
+| Parameter | Type    | Description                                     | Default |
+|-----------|---------|-------------------------------------------------|---------|
+| `node_id` | string  | Node hostname. **Required.**                    | —       |
+| `limit`   | integer | Number of events to return, from 1 to 100.      | 20      |
+| `offset`  | integer | Number of newer events to skip.                 | 0       |
+
+### Response
+
+- **node_id:** The requested hostname.
+- **events:** The history records, newest first. Each record has `id`, `created_at`, `occurred_at`, `hostname`, `workflow_id`, `run_id`, `event_type`, `tags`, `breakfix_id` and `cluster_id`. The list is empty when the node has no history.
+- **more:** `true` when the node has older events.
+- **next_offset:** The `offset` for the next page. It is present only when `more` is `true`.
+
+The tenant comes from the caller's token. The tool has no time window: page with `offset` to read the full history of the node.
+
 ## Transport
 
 The server uses the SDK's **Streamable HTTP** transport (SSE + JSON-RPC). Connect with any MCP client that supports Streamable HTTP:

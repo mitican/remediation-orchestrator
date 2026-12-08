@@ -44,6 +44,7 @@ type ServerOption func(*serverOptions)
 type serverOptions struct {
 	recidivismChecker  RecidivismChecker
 	nodeHistoryAdapter nodeHistoryAdapter
+	nodeEventQuerier   nodeEventQuerier
 }
 
 // WithRecidivismChecker sets the checker for recidivist_check and recidivist_check_batch.
@@ -59,6 +60,12 @@ func WithRecidivismChecker(c RecidivismChecker) ServerOption {
 func WithNodeHistoryAdapter(a nodeHistoryAdapter) ServerOption {
 	return func(o *serverOptions) {
 		o.nodeHistoryAdapter = a
+	}
+}
+
+func WithNodeEventQuerier(q nodeEventQuerier) ServerOption {
+	return func(o *serverOptions) {
+		o.nodeEventQuerier = q
 	}
 }
 
@@ -123,6 +130,9 @@ func NewMcpServer(reg ModuleRegistry) *McpServer {
 			}
 		}
 		o.nodeHistoryAdapter = NewNodeHistoryAdapter(historyMod, recidivismMod)
+		if historyMod != nil {
+			o.nodeEventQuerier = historyMod
+		}
 	}
 	return &McpServer{handler: newStreamableHTTPHandler(o)}
 }
@@ -158,6 +168,9 @@ func newStreamableHTTPHandler(o serverOptions) http.Handler {
 	if o.nodeHistoryAdapter != nil {
 		mcp.AddTool(server, nodeHistoryTool, handleNodeHistory(o.nodeHistoryAdapter))
 		mcp.AddTool(server, nodeHistoryBatchTool, handleNodeHistoryBatch(o.nodeHistoryAdapter))
+	}
+	if o.nodeEventQuerier != nil {
+		mcp.AddTool(server, nodeStatusTool, handleNodeStatus(o.nodeEventQuerier))
 	}
 
 	return newSessionGuard(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
