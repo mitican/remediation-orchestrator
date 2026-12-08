@@ -731,14 +731,27 @@ func scopeSpecSimPipelineForScope(t *testing.T, env *TestEnvironment, scope pipe
 // specSimStandInPhases stand in for the scenario's spec until its first tick
 // registers the real one: every phase at the level a spec groups it at, so an
 // override filed before that tick finds its phase
-var specSimStandInPhases = []map[string]any{
-	{"name": string(pipeline.PhaseSNST), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
-	{"name": string(pipeline.PhaseMNST), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
-	{"name": string(pipeline.PhaseMRST), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
-	{"name": string(pipeline.PhaseWLST), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
-	{"name": string(pipeline.PhaseFastInRack), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelRack)}},
-	{"name": string(pipeline.PhaseFastInDomain), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
-	{"name": string(pipeline.PhaseFastCrossDomain), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
+var specSimStandInPhases = []pipeline.SpecPhase{
+	{Name: pipeline.PhaseSNST, ScopeLevel: pipeline.ScopeLevelDomain},
+	{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain},
+	{Name: pipeline.PhaseMRST, ScopeLevel: pipeline.ScopeLevelDomain},
+	{Name: pipeline.PhaseWLST, ScopeLevel: pipeline.ScopeLevelDomain},
+	{Name: pipeline.PhaseFastInRack, ScopeLevel: pipeline.ScopeLevelRack},
+	{Name: pipeline.PhaseFastInDomain, ScopeLevel: pipeline.ScopeLevelDomain},
+	{Name: pipeline.PhaseFastCrossDomain, ScopeLevel: pipeline.ScopeLevelDomain},
+}
+
+// specSimStandInSpec is the stand-in spec named name. Each phase runs a suite
+// of its own, since the store refuses a stored spec whose phase names none
+func specSimStandInSpec(name string) map[string]any {
+	suites := map[string]any{}
+	phases := make([]any, 0, len(specSimStandInPhases))
+	for _, phase := range specSimStandInPhases {
+		key := string(phase.Name)
+		suites[key] = map[string]any{"script_name": "screen.star", "workflow_name": strings.ToLower(key)}
+		phases = append(phases, map[string]any{"name": key, "grouping": map[string]any{"unit": string(phase.ScopeLevel)}, "suite": key})
+	}
+	return map[string]any{"name": name, "suites": suites, "phases": phases}
 }
 
 // registerSpecSimPipeline registers scope under the uploaded engine script the
@@ -772,7 +785,7 @@ func registerSpecSimPipeline(t *testing.T, env *TestEnvironment, scope pipeline.
 	if name == "" {
 		t.Fatalf("pipeline %s/%s has no one-tag catalog entry to name it", scope.ScriptName, scope.EntrypointName)
 	}
-	spec, err := pipeline.EncodeSpec(map[string]any{"name": name, "phases": specSimStandInPhases})
+	spec, err := pipeline.EncodeSpec(specSimStandInSpec(name))
 	if err != nil {
 		t.Fatal(err)
 	}
