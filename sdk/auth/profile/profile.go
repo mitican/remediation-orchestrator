@@ -25,6 +25,7 @@ import (
 // the JSON shape exists to give a programmatic caller something to read.
 func Handler(logger *slog.Logger, authorizer authz.Authorizer) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		authn := token.AuthenticationFromContext(r.Context())
 		data := htmlutil.MapPage{
 			"Title":         "Profile",

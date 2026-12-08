@@ -77,6 +77,9 @@ func TestHandlerJSONReportsAuthenticationState(t *testing.T) {
 
 		rec := httptest.NewRecorder()
 		Handler(slogt.New(t), authorizer)(rec, req)
+		if cc := rec.Result().Header.Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("Cache-Control = %q, want no-store", cc)
+		}
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
@@ -208,6 +211,9 @@ func TestHandlerJSONReportsAuthenticationState(t *testing.T) {
 
 		rec := httptest.NewRecorder()
 		Handler(slogt.New(t), nil)(rec, req)
+		if cc := rec.Result().Header.Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("Cache-Control = %q, want no-store", cc)
+		}
 
 		// Status and body both matter: htmlutil answers a template failure with
 		// http.Error, whose text/plain would satisfy a Content-Type check alone.
