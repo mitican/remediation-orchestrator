@@ -6,6 +6,7 @@ package pipelinetest
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -35,7 +36,13 @@ func SeedRegisteredPipeline(t testing.TB, ctx context.Context, pool *pgxpool.Poo
 	rawPhases := make([]any, 0, len(phases))
 	suites := map[string]any{}
 	for _, phase := range phases {
-		suite := map[string]any{"script_name": "screen.star", "workflow_name": phase.TestKind}
+		// a phase that names no test kind runs a workflow named after it, so
+		// the suite still carries the workflow every spec must name
+		workflow := phase.TestKind
+		if workflow == "" {
+			workflow = strings.ToLower(string(phase.Name))
+		}
+		suite := map[string]any{"script_name": "screen.star", "workflow_name": workflow}
 		if phase.Dispatch {
 			suite["invocations"] = []any{map[string]any{"test_entry_point": map[string]any{"reference": string(phase.Name), "test_type": "smoke"}}}
 		}

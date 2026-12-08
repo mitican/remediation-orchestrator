@@ -260,8 +260,8 @@ func specPhases(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope Pipe
 func DecodeSpecPhases(encoded []byte) ([]SpecPhase, error) {
 	var spec struct {
 		Suites map[string]struct {
-			WorkflowName string            `json:"workflow_name"`
-			Invocations  []json.RawMessage `json:"invocations"`
+			WorkflowName string          `json:"workflow_name"`
+			Invocations  json.RawMessage `json:"invocations"`
 		} `json:"suites"`
 		Phases []struct {
 			Name     string `json:"name"`
@@ -280,17 +280,28 @@ func DecodeSpecPhases(encoded []byte) ([]SpecPhase, error) {
 	suites := make(map[PhaseType]SpecPhase, len(spec.Suites))
 	for key, suite := range spec.Suites {
 		normalized := NormalizePhaseToken(key)
+		if normalized == "" {
+			return nil, errors.New("spec declares a suite with an empty name")
+		}
 		if _, ok := suites[normalized]; ok {
 			return nil, fmt.Errorf("spec declares suite %q twice", normalized)
 		}
-		suites[normalized] = SpecPhase{
-			TestKind: testnames.NormalizeTestWorkflowName(strings.TrimSpace(suite.WorkflowName)),
-			Dispatch: len(suite.Invocations) > 0,
+		workflow := strings.TrimSpace(suite.WorkflowName)
+		if workflow == "" {
+			return nil, fmt.Errorf("suite %q carries a test without workflow_name", normalized)
 		}
+		dispatch, err := suiteDispatches(suite.Invocations)
+		if err != nil {
+			return nil, fmt.Errorf("suite %q %w", normalized, err)
+		}
+		suites[normalized] = SpecPhase{TestKind: testnames.NormalizeTestWorkflowName(workflow), Dispatch: dispatch}
 	}
 	phases := make([]SpecPhase, 0, len(spec.Phases))
 	for _, raw := range spec.Phases {
 		name := NormalizePhaseToken(raw.Name)
+		if !name.Valid() || name == PhaseNone {
+			return nil, fmt.Errorf("phase name %q must use only letters, digits and '_', and not be %s", name, PhaseNone)
+		}
 		reference, err := phaseSuiteReference(raw.Suite, raw.Suites)
 		if err != nil {
 			return nil, fmt.Errorf("phase %s %w", name, err)
@@ -308,6 +319,23 @@ func DecodeSpecPhases(encoded []byte) ([]SpecPhase, error) {
 		phases = append(phases, phase)
 	}
 	return phases, nil
+}
+
+// suiteDispatches reports whether a suite declares invocations, which make it
+// a dispatch suite. Like the parser, it refuses an empty list, which would
+// otherwise read as a plain suite whose runs record no phase name
+func suiteDispatches(invocations json.RawMessage) (bool, error) {
+	if invocations == nil {
+		return false, nil
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(invocations, &entries); err != nil {
+		return false, fmt.Errorf("invocations: %w", err)
+	}
+	if len(entries) == 0 {
+		return false, errors.New("declares an empty invocations list")
+	}
+	return true, nil
 }
 
 // phaseSuiteReference is the one suite a phase names, from suite or from the

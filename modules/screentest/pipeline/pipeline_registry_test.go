@@ -497,17 +497,53 @@ func TestDecodeSpecPhasesReadsEachPhasesOneSuite(t *testing.T) {
 		phase map[string]any
 		want  string
 	}{
-		"no suite":         {map[string]any{"name": "SNST"}, "phase SNST names no suite"},
-		"empty suite":      {map[string]any{"name": "SNST", "suite": " "}, "phase SNST names no suite"},
-		"empty suites":     {map[string]any{"name": "SNST", "suites": []any{}}, "phase SNST names no suite"},
-		"both keys":        {map[string]any{"name": "SNST", "suite": "snst", "suites": []any{"snst"}}, "phase SNST declares both suite and suites"},
-		"two suites":       {map[string]any{"name": "SNST", "suites": []any{"snst", "burn"}}, "phase SNST declares 2 suites"},
-		"undeclared suite": {map[string]any{"name": "SNST", "suite": "mnst"}, `phase SNST names suite "mnst", which the spec does not declare`},
+		"no suite":                 {map[string]any{"name": "SNST"}, "phase SNST names no suite"},
+		"empty suite":              {map[string]any{"name": "SNST", "suite": " "}, "phase SNST names no suite"},
+		"empty suites":             {map[string]any{"name": "SNST", "suites": []any{}}, "phase SNST names no suite"},
+		"both keys":                {map[string]any{"name": "SNST", "suite": "snst", "suites": []any{"snst"}}, "phase SNST declares both suite and suites"},
+		"two suites":               {map[string]any{"name": "SNST", "suites": []any{"snst", "burn"}}, "phase SNST declares 2 suites"},
+		"undeclared suite":         {map[string]any{"name": "SNST", "suite": "mnst"}, `phase SNST names suite "mnst", which the spec does not declare`},
+		"empty phase name":         {map[string]any{"name": " ", "suite": "snst"}, `phase name "" must use only letters`},
+		"phase named NONE":         {map[string]any{"name": "none", "suite": "snst"}, `phase name "NONE"`},
+		"phase name with a hyphen": {map[string]any{"name": "fast-in-rack", "suite": "snst"}, `phase name "FAST-IN-RACK" must use only letters`},
 	} {
 		name, tc := name, tc
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			if phases, err := decode(t, tc.phase); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("decode = %+v, %v, want an error containing %q", phases, err, tc.want)
+			}
+		})
+	}
+}
+
+// a suite the parser refuses is refused here too, rather than read as a
+// phase whose runs land nowhere or as a plain suite that should dispatch
+func TestDecodeSpecPhasesRefusesSuitesTheParserRefuses(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		suite map[string]any
+		key   string
+		want  string
+	}{
+		"empty key":            {map[string]any{"workflow_name": "snst"}, " ", "spec declares a suite with an empty name"},
+		"no workflow":          {map[string]any{"script_name": "screen.star"}, "snst", `suite "SNST" carries a test without workflow_name`},
+		"blank workflow":       {map[string]any{"workflow_name": " "}, "snst", `suite "SNST" carries a test without workflow_name`},
+		"empty invocations":    {map[string]any{"workflow_name": "snst", "invocations": []any{}}, "snst", `suite "SNST" declares an empty invocations list`},
+		"invocations not list": {map[string]any{"workflow_name": "snst", "invocations": "diag"}, "snst", `suite "SNST" invocations:`},
+	} {
+		name, tc := name, tc
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			encoded, err := EncodeSpec(map[string]any{
+				"name":   "nightly",
+				"suites": map[string]any{tc.key: tc.suite},
+				"phases": []any{map[string]any{"name": "SNST", "suite": "snst"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if phases, err := DecodeSpecPhases(encoded); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("decode = %+v, %v, want an error containing %q", phases, err, tc.want)
 			}
 		})
