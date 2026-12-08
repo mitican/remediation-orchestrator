@@ -741,27 +741,32 @@ var specSimStandInPhases = []map[string]any{
 	{"name": string(pipeline.PhaseFastCrossDomain), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
 }
 
-// registerSpecSimPipeline registers scope under the uploaded engine script the
-// way a tick does, since the store refuses pipeline-scoped writes for a scope
-// no tick has registered. A scope a tick or an earlier call already registered
-// is left alone: the tick's spec row is the newest under the same script, and
-// a later stand-in row would replace it
+// Before the first tick, an archived script version supplies phases for operator
+// writes. The live version can then register its scenario-specific phase chain.
 func registerSpecSimPipeline(t *testing.T, env *TestEnvironment, scope pipeline.PipelineScope) {
 	t.Helper()
 	ctx := specSimTenantContext(t)
 	var registered bool
-	var scriptID uuid.UUID
 	if err := env.Pool.QueryRow(ctx, `
-		SELECT
-			EXISTS (SELECT 1 FROM screentest_pipeline_specs
-			        WHERE tenant_uuid = @tenant_uuid AND script_name = @script_name AND entrypoint_name = @entrypoint_name),
-			(SELECT id FROM tenant_visible_scripts WHERE tenant_uuid = @tenant_uuid AND name = @script_name)`,
+		SELECT EXISTS (SELECT 1 FROM screentest_pipeline_specs
+			WHERE tenant_uuid = @tenant_uuid AND script_name = @script_name AND entrypoint_name = @entrypoint_name)`,
 		pgx.NamedArgs{"tenant_uuid": tenant.DefaultTenantUUID, "script_name": scope.ScriptName, "entrypoint_name": scope.EntrypointName},
-	).Scan(&registered, &scriptID); err != nil {
+	).Scan(&registered); err != nil {
 		t.Fatalf("read pipeline %s/%s registration: %v", scope.ScriptName, scope.EntrypointName, err)
 	}
 	if registered {
 		return
+	}
+	var scriptID uuid.UUID
+	if err := env.Pool.QueryRow(ctx, `
+		INSERT INTO scripts (tenant_uuid, name, contents, archived_at)
+		SELECT tenant_uuid, name, @contents, NOW() FROM tenant_visible_scripts
+		WHERE tenant_uuid = @tenant_uuid AND name = @script_name
+		RETURNING id`, pgx.NamedArgs{
+		"tenant_uuid": tenant.DefaultTenantUUID, "script_name": scope.ScriptName,
+		"contents": "# Stand-in phases for " + scope.EntrypointName,
+	}).Scan(&scriptID); err != nil {
+		t.Fatalf("seed archived script for %s/%s: %v", scope.ScriptName, scope.EntrypointName, err)
 	}
 	var name string
 	for _, entry := range pipeline.RegisteredPipelines() {
