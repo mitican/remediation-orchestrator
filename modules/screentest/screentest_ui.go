@@ -31,6 +31,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"go.temporal.io/api/common/v1"
 	"go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 	"golang.org/x/text/cases"
@@ -735,9 +736,25 @@ func (m *Module) handleCancelScreenTest(w http.ResponseWriter, r *http.Request) 
 	userID := router.UserFromRequest(r)
 
 	workflowID := r.PathValue("workflowID")
-	runID := r.PathValue("runID")
+	tc := temporalutil.ClientFromContext(ctx)
+	info, err := core.DescribeWorkflowForTenant(ctx, tc, workflowID, r.PathValue("runID"))
+	if err != nil {
+		var missing *serviceerror.NotFound
+		if errors.Is(err, core.ErrWorkflowNotInTenant) || errors.As(err, &missing) {
+			htmlutil.WriteNotFound(w, r)
+			return
+		}
+		m.logger.ErrorContext(ctx, "Failed to describe screen test before cancellation", "workflow_id", workflowID, "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Unable to retrieve workflow information.")
+		return
+	}
+	runID := info.GetExecution().GetRunId()
+	if runID == "" || info.GetType().GetName() != ScreenTestOrchestrationWorkflowName {
+		htmlutil.WriteNotFound(w, r)
+		return
+	}
 
-	if err := temporalutil.ClientFromContext(ctx).CancelWorkflow(ctx, workflowID, runID); err != nil {
+	if err := tc.CancelWorkflow(ctx, workflowID, runID); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to cancel workflow: %v", err), http.StatusInternalServerError)
 		return
 	}
@@ -747,7 +764,7 @@ func (m *Module) handleCancelScreenTest(w http.ResponseWriter, r *http.Request) 
 	// wait for workflow to be cancelled, up to 10 seconds
 	start := time.Now()
 	for time.Since(start) < 10*time.Second {
-		wfe, err := temporalutil.ClientFromContext(ctx).DescribeWorkflowExecution(ctx, workflowID, runID)
+		wfe, err := tc.DescribeWorkflowExecution(ctx, workflowID, runID)
 		if err != nil {
 			http.Error(w, fmt.Sprintf("Failed to describe workflow: %v", err), http.StatusInternalServerError)
 			return
@@ -919,15 +936,13 @@ func (m *Module) handleCloneScreenTest(w http.ResponseWriter, r *http.Request) {
 	includeNodesParam := r.URL.Query().Get("includeNodes")
 	includeNodes := includeNodesParam == "true"
 
-	// Get workflow execution to find the runID
-	execution, err := temporalutil.ClientFromContext(ctx).DescribeWorkflowExecution(ctx, workflowID, "")
-	if err != nil {
+	info, err := core.DescribeWorkflowForTenant(ctx, temporalutil.ClientFromContext(ctx), workflowID, "")
+	runID := info.GetExecution().GetRunId()
+	if err != nil || runID == "" {
 		m.logger.Error("Failed to describe workflow for clone", "workflow_id", workflowID, "error", err)
 		htmlutil.WriteNotFound(w, r, "Unable to retrieve workflow information. The workflow may not exist or has been archived.")
 		return
 	}
-
-	runID := execution.WorkflowExecutionInfo.Execution.RunId
 
 	// Fetch workflow arguments from Temporal
 	var wfArgs ScreenTestOptions

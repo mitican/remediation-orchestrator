@@ -25,7 +25,8 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
-func TestHandleScreenTestStartDispatchGrouping(t *testing.T) {
+func registeredDispatchScript(t *testing.T) (*scriptrt.Runtime, *mockstore.MockStore, *scriptrt.Script) {
+	t.Helper()
 	logger := slogt.New(t)
 	registrationModule := &Module{config: &ModuleConfig{}}
 	runtime := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(
@@ -46,6 +47,12 @@ func TestHandleScreenTestStartDispatchGrouping(t *testing.T) {
 	if err := core.PersistEntrypoints(t.Context(), mainStore, session); err != nil {
 		t.Fatalf("persist entrypoints: %v", err)
 	}
+	return runtime, mainStore, script
+}
+
+func TestHandleScreenTestStartDispatchGrouping(t *testing.T) {
+	logger := slogt.New(t)
+	runtime, mainStore, script := registeredDispatchScript(t)
 	registry := newMockNodeRegistryProvider().AddNodeWithCategories("node-a", "node-id-a", nil)
 	tests := []struct {
 		name    string
