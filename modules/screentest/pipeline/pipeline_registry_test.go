@@ -116,6 +116,7 @@ func TestPipelineRegistry(t *testing.T) {
 		"first tick records both rows":                       testRegisterPipelineFirstTickRecordsBothRows,
 		"unchanged retick is a no-op":                        testRegisterPipelineUnchangedRetickIsANoOp,
 		"records each spec it ticks with":                    testRegisterPipelineRecordsEachSpecItTicksWith,
+		"concurrent registrations must agree on shape":       testConcurrentSpecRegistration,
 		"updates a renamed pipeline":                         testRegisterPipelineUpdatesARenamedPipeline,
 		"refuses a name another pipeline holds":              testRegisterPipelineRefusesANameAnotherPipelineHolds,
 		"retry succeeds once the holder renames":             testRegisterPipelineRetrySucceedsOnceTheHolderRenames,
@@ -125,6 +126,8 @@ func TestPipelineRegistry(t *testing.T) {
 		"two tenants register one name independently":        testRegisterPipelineTwoTenantsRegisterOneNameIndependently,
 		"spec phases read the active script's spec":          testSpecPhasesReadsTheActiveScriptsSpec,
 		"spec phases of an unregistered scope are nil":       testRegisteredSpecPhasesOfAnUnregisteredScopeAreNil,
+		"looks up the registered spec by name":               testRegisteredSpecByName,
+		"phase reset retries changed registration":           testPhaseResetRetriesChangedRegistration,
 		"failed registry read is not a validation error":     testFailedRegistryReadIsNotAValidationError,
 		"threshold override phases come from the spec":       testThresholdOverridePhasesComeFromTheSpec,
 		"threshold override dangles against the active spec": testThresholdOverrideDanglesAgainstTheActiveSpec,
@@ -135,16 +138,6 @@ func TestPipelineRegistry(t *testing.T) {
 			test(t, newRegistryFixture(t, pool))
 		})
 	}
-
-	t.Run("concurrent registrations must agree on shape", func(t *testing.T) {
-		testConcurrentSpecRegistration(t, newRegistryFixture(t, pool))
-	})
-	t.Run("looks up the registered spec by name", func(t *testing.T) {
-		testRegisteredSpecByName(t, newRegistryFixture(t, pool))
-	})
-	t.Run("phase reset retries changed registration", func(t *testing.T) {
-		testPhaseResetRetriesChangedRegistration(t, newRegistryFixture(t, pool))
-	})
 }
 
 func testRegisterPipelineFirstTickRecordsBothRows(t *testing.T, f *registryFixture) {
