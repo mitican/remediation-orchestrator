@@ -46,25 +46,23 @@ func newScreentestLauncher(module screentestModule, bindings pipelineBindings) *
 	return &screentestLauncher{screentest: module, maxParallel: bindings.maxParallelTests, resolved: map[testIdentity]ResolvedScreenTest{}}
 }
 
-// ResolveTests looks each test up once per tick; a test two phases share
+// ResolveTest looks each test up once per tick; a test two phases share
 // resolves at the first
-func (l *screentestLauncher) ResolveTests(ctx workflow.Context, phase pipeline.PhaseType, tests []suite) error {
-	for _, test := range tests {
-		identity := testIdentity{scriptName: test.ScriptName, workflowName: test.WorkflowName}
-		resolved, done := l.resolved[identity]
-		if !done {
-			var err error
-			resolved, err = l.screentest.ResolveScreenTest(ctx, test.ScriptName, test.WorkflowName)
-			if err != nil {
-				return fmt.Errorf("phase %s test %s/%s: %w", phase, test.ScriptName, test.WorkflowName, err)
-			}
+func (l *screentestLauncher) ResolveTest(ctx workflow.Context, phase pipeline.PhaseType, test suite) error {
+	identity := testIdentity{scriptName: test.ScriptName, workflowName: test.WorkflowName}
+	resolved, done := l.resolved[identity]
+	if !done {
+		var err error
+		resolved, err = l.screentest.ResolveScreenTest(ctx, test.ScriptName, test.WorkflowName)
+		if err != nil {
+			return fmt.Errorf("phase %s test %s/%s: %w", phase, test.ScriptName, test.WorkflowName, err)
 		}
-		if err := validateDispatchContractBinding(phase, test, resolved); err != nil {
-			return err
-		}
-		if !done {
-			l.resolved[identity] = resolved
-		}
+	}
+	if err := validateDispatchContractBinding(phase, test, resolved); err != nil {
+		return err
+	}
+	if !done {
+		l.resolved[identity] = resolved
 	}
 	return nil
 }
@@ -80,13 +78,13 @@ func validateDispatchContractBinding(phase pipeline.PhaseType, test suite, resol
 	}
 	if hasInvocations {
 		return fmt.Errorf(
-			"phase %s suite %q test %s/%s declares invocations, but its validator does not declare launch argument %q",
-			phase, test.SuiteName, test.ScriptName, test.WorkflowName, sharedresultstore.DispatchContractLaunchArg,
+			"phase %s test %s/%s declares invocations, but its validator does not declare launch argument %q",
+			phase, test.ScriptName, test.WorkflowName, sharedresultstore.DispatchContractLaunchArg,
 		)
 	}
 	return fmt.Errorf(
-		"phase %s suite %q test %s/%s uses a validator that declares launch argument %q, but its suite entry declares no invocations",
-		phase, test.SuiteName, test.ScriptName, test.WorkflowName, sharedresultstore.DispatchContractLaunchArg,
+		"phase %s test %s/%s uses a validator that declares launch argument %q, but its suite entry declares no invocations",
+		phase, test.ScriptName, test.WorkflowName, sharedresultstore.DispatchContractLaunchArg,
 	)
 }
 
@@ -213,12 +211,12 @@ func (l *screentestLauncher) LaunchAll(ctx workflow.Context, scope pipeline.Reso
 			request.Dispatch = &pipeline.LaunchScreenTestDispatch{
 				LaunchSequence:    l.dispatchLaunchSequence,
 				DatacenterNodeIDs: idsOf(req.Nodes),
-				InvocationsKey:    req.SuiteName,
+				InvocationsKey:    string(req.Phase),
 			}
 			if call.DispatchInvocations == nil {
 				call.DispatchInvocations = map[string][]sharedresultstore.DispatchInvocation{}
 			}
-			call.DispatchInvocations[req.SuiteName] = dispatchInvocations(req.Invocations)
+			call.DispatchInvocations[string(req.Phase)] = dispatchInvocations(req.Invocations)
 		}
 		call.Requests = append(call.Requests, request)
 		sent = append(sent, i)
@@ -271,9 +269,6 @@ func validateLaunchRequest(req LaunchRequest) error {
 	if req.Phase == "" {
 		return fmt.Errorf("launch of %s/%s belongs to no phase; refusing a producer bug", req.TestScriptName, req.TestWorkflowName)
 	}
-	if len(req.Invocations) > 0 && strings.TrimSpace(req.SuiteName) == "" {
-		return fmt.Errorf("dispatch launch of %s/%s names no suite; refusing an unscoped launch", req.TestScriptName, req.TestWorkflowName)
-	}
 	return nil
 }
 
@@ -283,14 +278,12 @@ func (l *screentestLauncher) ResetPhaseTest(ctx workflow.Context, scope pipeline
 	for _, node := range req.Nodes {
 		hostnames[node.DatacenterNodeID] = node.Hostname
 	}
-	tests := make([]pipeline.ResetTest, 0, len(req.Tests))
-	for _, test := range req.Tests {
-		tests = append(tests, pipeline.ResetTest{ScriptName: test.ScriptName, WorkflowName: test.WorkflowName, SuiteName: recordedPhaseName(req.Phase, test)})
-	}
 	return l.screentest.ResetPipelineTests(ctx, pipeline.ResetPipelineTestsArgs{
-		Scope:                   scope.Scope(),
-		Phase:                   req.Phase,
-		Tests:                   tests,
+		Scope: scope.Scope(),
+		Phase: req.Phase,
+		Tests: []pipeline.ResetTest{{
+			ScriptName: req.Test.ScriptName, WorkflowName: req.Test.WorkflowName, SuiteName: recordedPhaseName(req.Phase, req.Test),
+		}},
 		DomainName:              req.DomainName,
 		RackName:                req.RackName,
 		DatacenterNodeIDs:       idsOf(req.Nodes),

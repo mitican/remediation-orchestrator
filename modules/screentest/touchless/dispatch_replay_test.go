@@ -37,7 +37,7 @@ func TestDispatchIDsReplayAndReset(t *testing.T) {
 	// A repeated reference still needs two distinct invocation identities.
 	input.Invocations = []specInvocation{input.Invocations[0], input.Invocations[0]}
 	action := newLaunchAction(pipeline.PhaseSNST, groupingUnitNode, input.Nodes,
-		"screen.star", "screen_contract_dispatch_phase", input.SuiteName,
+		"screen.star", "screen_contract_dispatch_phase",
 		"rack-a", 1, 0, nil, nil, input.Invocations)
 	// Pin the derivation independently of the implementation: changing a
 	// namespace or purpose label must not silently change IDs on replay.
@@ -90,10 +90,9 @@ func TestDispatchIDsReplayAndReset(t *testing.T) {
 				replayer.RegisterWorkflowWithOptions(func(ctx workflow.Context) error {
 					module := dispatchTestModule()
 					launcher := newScreentestLauncher(module, validBindings())
-					if err := launcher.ResolveTests(ctx, action.Phase, []suite{{
-						SuiteName: action.SuiteName, ScriptName: action.TestScriptName,
-						WorkflowName: action.TestWorkflowName, Invocations: action.Invocations,
-					}}); err != nil {
+					if err := launcher.ResolveTest(ctx, action.Phase, suite{
+						ScriptName: action.TestScriptName, WorkflowName: action.TestWorkflowName, Invocations: action.Invocations,
+					}); err != nil {
 						return err
 					}
 					deps := newFakeCluster().deps()

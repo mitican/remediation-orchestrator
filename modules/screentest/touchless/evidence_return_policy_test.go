@@ -86,9 +86,8 @@ func TestReturnPolicyForNoOnFailEdgeNoCredit(t *testing.T) {
 // that boundary at the fold that consults it
 func TestPlanPhaseEvidenceNoEvidenceNotCredited(t *testing.T) {
 	phase := readerPhase()
-	reads := []testRead{{Test: readerTests()[0]}}
 	remediation := map[string]remediationEvents{"n1": {ExitedAt: time.Unix(2000, 0)}}
-	snapshots, err := planPhaseEvidence(phase, []NodeRef{creditNode}, reads, remediation, creditRoute(), nil)
+	snapshots, err := planPhaseEvidence(phase, []NodeRef{creditNode}, testRead{Test: readerTest()}, remediation, creditRoute(), nil)
 	if err != nil {
 		t.Fatalf("planPhaseEvidence: %v", err)
 	}

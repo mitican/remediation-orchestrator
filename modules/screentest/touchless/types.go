@@ -195,17 +195,14 @@ type PlannedAction struct {
 	Group string
 	// Unit is the grouping unit a reset spans
 	Unit groupingUnit
-	// ResetTests are the tests a reset clears, together
-	ResetTests []suite
+	// ResetTest is the test a reset clears
+	ResetTest suite
 	// DomainName and RackName are the labels a reset's nodes share, blank when
 	// they differ, so a reader can tell a rack's reset from a domain's
-	DomainName string
-	RackName   string
-	// Dispatch suites sharing one validator must retain their spec identity
-	// through planning, even though resolution still uses script/workflow.
+	DomainName       string
+	RackName         string
 	TestScriptName   string
 	TestWorkflowName string
-	SuiteName        string
 	// Invocations stay structured until execution because runtime identity,
 	// time, and targets complete the dispatch contract only at launch.
 	Invocations []specInvocation
@@ -227,15 +224,6 @@ type PlannedAction struct {
 	StaggerSeconds int
 }
 
-// testName must match the evidence identity or paired-group planning can
-// dispatch a different suite from the one whose evidence is due.
-func (a PlannedAction) testName() string {
-	return suite{
-		ScriptName: a.TestScriptName, WorkflowName: a.TestWorkflowName,
-		SuiteName: a.SuiteName, Invocations: a.Invocations,
-	}.name()
-}
-
 // The newXxxAction constructors are the only ways planners emit their
 // kinds: the required fields stay explicit at every call site, and routing
 // validates roles before emitting
@@ -247,11 +235,11 @@ func newRecordAction(phase pipeline.PhaseType, nodes []NodeRef, transition pipel
 	}
 }
 
-// newResetPhaseTestAction plans the reset of a phase's tests for a whole grouping
+// newResetPhaseTestAction plans the reset of a phase's test for a whole grouping
 // unit: the rerun is the unit's, not the returnee's alone
-func newResetPhaseTestAction(phase pipeline.PhaseType, unit groupingUnit, nodes []NodeRef, tests []suite) PlannedAction {
+func newResetPhaseTestAction(phase pipeline.PhaseType, unit groupingUnit, nodes []NodeRef, test suite) PlannedAction {
 	return PlannedAction{
-		Kind: ActionResetPhaseTest, Nodes: nodes, Phase: phase, Unit: unit, ResetTests: tests,
+		Kind: ActionResetPhaseTest, Nodes: nodes, Phase: phase, Unit: unit, ResetTest: test,
 		DomainName: onlyLabel(distinctNodeLabels(nodes, func(node NodeRef) string { return node.Domain })),
 		RackName:   onlyLabel(rackLabels(unit, nodes)),
 	}
@@ -277,7 +265,7 @@ func newResumeAction(phase pipeline.PhaseType, nodes []NodeRef, reason string) P
 // newLaunchAction tags each run with its phase and locations as plain values
 // operators filter by (a blank one states nothing); the per-test tags name
 // the test, not the cohort
-func newLaunchAction(phase pipeline.PhaseType, unit groupingUnit, nodes []NodeRef, scriptName, workflowName, suiteName, group string, minLaunchable, staggerSeconds int, launchReasons map[string]string, testTags []string, invocations []specInvocation) PlannedAction {
+func newLaunchAction(phase pipeline.PhaseType, unit groupingUnit, nodes []NodeRef, scriptName, workflowName, group string, minLaunchable, staggerSeconds int, launchReasons map[string]string, testTags []string, invocations []specInvocation) PlannedAction {
 	// run filters match tags exactly and expect the phase name in lowercase
 	tags := []string{strings.ToLower(string(phase))}
 	tags = append(tags, distinctNodeLabels(nodes, func(node NodeRef) string { return node.Domain })...)
@@ -285,7 +273,7 @@ func newLaunchAction(phase pipeline.PhaseType, unit groupingUnit, nodes []NodeRe
 	tags = append(tags, testTags...)
 	return PlannedAction{
 		Kind: ActionLaunch, Nodes: nodes, Phase: phase,
-		TestScriptName: scriptName, TestWorkflowName: workflowName, SuiteName: suiteName,
+		TestScriptName: scriptName, TestWorkflowName: workflowName,
 		Group: group, StaggerSeconds: staggerSeconds, RunTags: tags,
 		MinLaunchable: minLaunchable, LaunchReasons: launchReasons,
 		Invocations: slices.Clone(invocations),
@@ -675,10 +663,6 @@ const (
 	// or phase. Unlike move_failed it strands nothing, so a later tick's move
 	// that gets as far as a node update clears it
 	conditionMovesBlocked notificationConditionKind = "moves_blocked"
-	// conditionAdvisoryUnrun: nodes graduated with an advisory test that never
-	// ran — visibility without holding nodes hostage to a test added
-	// mid-campaign. Data-only: raises once per occurrence, never clears
-	conditionAdvisoryUnrun notificationConditionKind = "advisory_unrun"
 	// conditionParticipantOverdue: a node's repair (a participant's, or a
 	// discovered node's open entry) outlived its wait, and its group stopped
 	// waiting for it — visibility for a node the pipeline no longer holds a
@@ -713,7 +697,7 @@ var allConditionKinds = []notificationConditionKind{
 	conditionUnregisteredNodes, conditionUnclassifiableNodes, conditionGroupNeedsReview,
 	conditionNodesIneligible, conditionLaunchRefused, conditionActionFailed, conditionMoveFailed,
 	conditionMovesBlocked,
-	conditionAdvisoryUnrun, conditionParticipantOverdue, conditionGraduationHeld,
+	conditionParticipantOverdue, conditionGraduationHeld,
 	conditionUnhealthyNodes, conditionInsufficientNodes, conditionCohortThinned,
 	conditionFailureCapExceeded,
 }
@@ -739,7 +723,6 @@ var conditionDispositions = map[notificationConditionKind]conditionDisposition{
 	conditionMoveFailed:          {notified: true, operatorCleared: true, action: "a node move failed at the named step; check these nodes' reservations and drain, and put back by hand any node left in no reservation — the pipeline cannot see it until then"},
 	conditionMovesBlocked:        {notified: true, action: "no node move can start; check the platform's placement host and Maestro's node registry and database — the next tick replans the moves automatically"},
 	conditionCohortThinned:       {notified: false},
-	conditionAdvisoryUnrun:       {notified: false},
 	conditionNodesIneligible:     {notified: false},
 	conditionUnregisteredNodes:   {notified: false},
 	conditionUnclassifiableNodes: {notified: false},
@@ -804,14 +787,6 @@ func keepCondition(kind notificationConditionKind, phase pipeline.PhaseType, gro
 // reviewCondition builds the group's needs-review raise
 func reviewCondition(phase phaseSpec, group string, hostnames []string, reason string) NotificationCondition {
 	return raiseCondition(conditionGroupNeedsReview, phase.Name, group, hostnames, reason)
-}
-
-// advisoryUnrunCondition names the advisory tests a group's graduated members
-// carried unrun: an advisory gap is news about an occurrence, not a standing
-// state
-func advisoryUnrunCondition(phase phaseSpec, group string, hostnames []string) NotificationCondition {
-	return raiseCondition(conditionAdvisoryUnrun, phase.Name, group, hostnames,
-		"nodes graduated with an advisory test that never ran")
 }
 
 // key is the condition's dedup identity: a standing condition re-reported

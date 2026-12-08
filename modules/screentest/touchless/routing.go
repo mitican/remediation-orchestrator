@@ -279,7 +279,7 @@ func failureActions(phase phaseSpec, node NodeRef, shape recordShape, settlement
 
 	// the failure record stays byte-stable per standing situation (the store
 	// and delta rule collapse re-observation; its exhaustion breakdown moves
-	// only with the runs); the per-test settlement rides only the records
+	// only with the runs); the test settlement rides only the records
 	// below that fire once per settlement
 	failureRecord := newRecordAction(phase.Name, nodes, shape.transition, shape.status, pipeline.ReasonCodeNone, shape.reason)
 

@@ -72,7 +72,7 @@ func TestReadTestStatusesMapsIntoVocabulary(t *testing.T) {
 	}}
 	reader := newPipelineEvidence(fake, fakeHistoryModule{}, locateByName)
 
-	statuses, err := reader.ReadTestStatuses(nil, liveScope(t), pipeline.PhaseSNST, suite{SuiteName: "mnst", ScriptName: "st", WorkflowName: "mnst"}, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}, {Hostname: "n2", DatacenterNodeID: "d2"}, {Hostname: "n3", DatacenterNodeID: "d3"}})
+	statuses, err := reader.ReadTestStatuses(nil, liveScope(t), pipeline.PhaseSNST, suite{ScriptName: "st", WorkflowName: "mnst"}, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}, {Hostname: "n2", DatacenterNodeID: "d2"}, {Hostname: "n3", DatacenterNodeID: "d3"}})
 	if err != nil {
 		t.Fatalf("ReadTestStatuses: %v", err)
 	}
@@ -110,15 +110,14 @@ func TestReadTestStatusesMapsIntoVocabulary(t *testing.T) {
 }
 
 func TestDispatchEvidenceSelectsPhaseForStatusesAndParticipants(t *testing.T) {
-	for _, suiteName := range []string{"smoke", "full"} {
-		t.Run(suiteName, func(t *testing.T) {
+	for _, workflowName := range []string{"smoke", "full"} {
+		t.Run(workflowName, func(t *testing.T) {
 			fake := &fakeScreentest{}
 			reader := newPipelineEvidence(fake, fakeHistoryModule{}, locateByName)
 			test := suite{
-				SuiteName: suiteName, ScriptName: "dispatch.star", WorkflowName: "dispatch",
+				ScriptName: "dispatch.star", WorkflowName: workflowName,
 				Invocations: []specInvocation{{}}, Tags: []string{"diagnostic"},
 			}
-			// keyed apart from its phase: the reads select the phase
 			if _, err := reader.ReadTestStatuses(nil, liveScope(t), pipeline.PhaseSNST, test, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}); err != nil {
 				t.Fatalf("ReadTestStatuses: %v", err)
 			}

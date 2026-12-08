@@ -926,7 +926,7 @@ func TestExecuteDispositionSwitchesAreTotal(t *testing.T) {
 				if verdictErr != nil {
 					t.Fatalf("evidenceVerdict refused known disposition %s: %v", class, verdictErr)
 				}
-				if _, err := run.judgeMember(snapshot, nil, owes, verdict); err != nil {
+				if _, err := run.judgeMember(snapshot, testRead{}, owes, verdict); err != nil {
 					t.Errorf("judgeMember(owes=%t, superseded=%t) refused known disposition %s: %v", owes, superseded, class, err)
 				}
 			}
@@ -1097,10 +1097,10 @@ func TestExecuteRecordsCanceledParkOnExcludedMember(t *testing.T) {
 	}
 }
 
-// blockingTestNames names a node under every event class that blocks the
+// blockingTestName names a node under every event class that blocks the
 // phase, not only a failure: an unknown or skipped run spent the node's
 // attempts exactly as a failure does
-func TestBlockingTestNamesCoversEveryBlockingEvent(t *testing.T) {
+func TestBlockingTestNameCoversEveryBlockingEvent(t *testing.T) {
 	tests := []struct {
 		event history.EventType
 	}{
@@ -1110,13 +1110,13 @@ func TestBlockingTestNamesCoversEveryBlockingEvent(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(string(test.event), func(t *testing.T) {
-			reads := []testRead{{
+			read := testRead{
+				Phase:    pipeline.PhaseMNST,
 				Test:     suite{ScriptName: "st", WorkflowName: "mnst"},
 				Statuses: map[string]nodeTestStatus{"d-n1": {LatestEvent: test.event, NumberOfRuns: 1}},
-			}}
-			names := blockingTestNames(reads, "d-n1")
-			if !slices.Equal(names, []string{"st/mnst"}) {
-				t.Errorf("names = %v, want the test named under event %s", names, test.event)
+			}
+			if name := blockingTestName(read, "d-n1"); name != "st/mnst" {
+				t.Errorf("name = %q, want the test named under event %s", name, test.event)
 			}
 		})
 	}

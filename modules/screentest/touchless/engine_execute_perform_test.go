@@ -717,7 +717,7 @@ func TestPerformBatchesReceiptFailureDirtiesTheBatch(t *testing.T) {
 	launch := newLaunchAction(phase.Name, groupingUnitNode, []NodeRef{
 		{Hostname: "n1", DatacenterNodeID: "d-n1"},
 		{Hostname: "n2", DatacenterNodeID: "d-n2"},
-	}, "st", "snst", "snst", "dom1", 2, 0, nil, nil, nil)
+	}, "st", "snst", "dom1", 2, 0, nil, nil, nil)
 	run.batches = []groupBatch{{label: "dom1", actions: []PlannedAction{launch}, groups: []string{"dom1"}}}
 	if err := run.performBatches(nil); err != nil {
 		t.Fatalf("performBatches: %v", err)
@@ -1653,12 +1653,12 @@ func TestPerformBatchesCorruptPlanPerformsNothing(t *testing.T) {
 	}
 }
 
-func dispatchLaunch(suiteName, label string, stagger int, hosts ...string) PlannedAction {
+func dispatchLaunch(workflowName, label string, stagger int, hosts ...string) PlannedAction {
 	nodes := make([]NodeRef, len(hosts))
 	for i, host := range hosts {
 		nodes[i] = NodeRef{DatacenterNodeID: "d-" + host, Hostname: host}
 	}
-	return newLaunchAction(pipeline.PhaseSNST, groupingUnitNode, nodes, "st", suiteName, suiteName, label, 1, stagger, nil, nil, nil)
+	return newLaunchAction(pipeline.PhaseSNST, groupingUnitNode, nodes, "st", workflowName, label, 1, stagger, nil, nil, nil)
 }
 
 // every dispatch batch's launches ride one call, in batch then suite order,
@@ -1678,7 +1678,7 @@ func TestPerformBatchesSendsOneLaunchCallPerPhase(t *testing.T) {
 	call := cluster.launchCalls[0]
 	var got []string
 	for _, req := range call.requests {
-		got = append(got, req.Group+"/"+req.SuiteName)
+		got = append(got, req.Group+"/"+req.TestWorkflowName)
 	}
 	if want := []string{"b2/smoke", "b2/full", "b3/smoke"}; !slices.Equal(got, want) {
 		t.Errorf("requests = %v, want %v", got, want)
@@ -1705,10 +1705,10 @@ func TestPerformBatchesBooksEachLaunchResult(t *testing.T) {
 		reason                     string
 		launched                   []string
 	}{
-		{"launched", func(*fakeCluster) {}, 1, 0, 0, pipeline.NodeTransitionPhaseStarted, "started snst", []string{"n1", "n2"}},
-		{"partial", func(f *fakeCluster) { f.blockedHosts = map[string]bool{"n2": true} }, 1, 0, 0, pipeline.NodeTransitionPhaseStarted, "started snst", []string{"n1"}},
+		{"launched", func(*fakeCluster) {}, 1, 0, 0, pipeline.NodeTransitionPhaseStarted, "started SNST", []string{"n1", "n2"}},
+		{"partial", func(f *fakeCluster) { f.blockedHosts = map[string]bool{"n2": true} }, 1, 0, 0, pipeline.NodeTransitionPhaseStarted, "started SNST", []string{"n1"}},
 		{"refused", func(f *fakeCluster) { f.refuseLaunches = true }, 0, 1, 0, pipeline.NodeTransitionPhaseSkipped, "launch refused: gate refused", nil},
-		{"errored", func(f *fakeCluster) { f.launchErr = errBoom }, 0, 0, 1, pipeline.NodeTransitionPhaseErrored, "launch failed: launch snst (st/snst) for group b1: boom", nil},
+		{"errored", func(f *fakeCluster) { f.launchErr = errBoom }, 0, 0, 1, pipeline.NodeTransitionPhaseErrored, "launch failed: launch SNST (st/snst) for group b1: boom", nil},
 		{"unknown", func(f *fakeCluster) { f.unknownHosts = map[string]bool{"n1": true} }, 0, 0, 1, pipeline.NodeTransitionPhaseErrored, "launch call failed, outcome unknown; the test may have started: start timed out", []string{"n1", "n2"}},
 		{"count mismatch", func(f *fakeCluster) { f.shortLaunchAnswer = true }, 0, 0, 1, pipeline.NodeTransitionPhaseErrored, "launch call failed, outcome unknown; the test may have started: launch call answered 0 results for 1 requests", []string{"n1", "n2"}},
 	} {
@@ -1743,7 +1743,7 @@ func TestPerformBatchesFailedLaunchLeavesLaterSuitesLaunched(t *testing.T) {
 	run := performLockstep(t, cluster, []PlannedAction{dispatchLaunch("smoke", "b1", 1, "n1"), dispatchLaunch("full", "b1", 1, "n2")})
 
 	execution := run.outcome.Executions[0]
-	if len(execution.Performed) != 1 || execution.Performed[0].SuiteName != "full" {
+	if len(execution.Performed) != 1 || execution.Performed[0].TestWorkflowName != "full" {
 		t.Errorf("performed = %+v, want the later suite launched", execution.Performed)
 	}
 	if execution.Failed == nil || !slices.Equal(execution.Failed.failedHostnames(), []string{"n1"}) {

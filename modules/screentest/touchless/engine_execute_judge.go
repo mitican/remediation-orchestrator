@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	"go.temporal.io/sdk/workflow"
 
@@ -21,30 +20,24 @@ type memberJudgment struct {
 	actions   []PlannedAction
 	graduated bool
 	routedOut bool
-	// cappedTests names the tests whose blocking evidence exhausted a routed
-	// member; the cap condition carries them beside the hostname
-	cappedTests        []string
-	unrunAdvisoryTests []string
+	// cappedTest names the test whose blocking evidence exhausted a routed
+	// member, "" when none did; the cap condition carries it beside the hostname
+	cappedTest string
 }
 
-// blockingTestNames names the required tests whose evidence blocks the node —
-// the same event classes routing settles as exhausted failure — so the cap
-// condition can say which test spent the attempts, not just who left
-func blockingTestNames(reads []testRead, datacenterNodeID string) []string {
-	names := make([]string, 0, len(reads))
-	for _, read := range reads {
-		if read.Test.AdvisoryOnFailure {
-			continue
-		}
-		status, ran := read.Statuses[datacenterNodeID]
-		if !ran {
-			continue
-		}
-		if blockingTerminalEvents[status.LatestEvent] {
-			names = append(names, read.Test.name())
-		}
+// blockingTestName names the test when it is required and its evidence
+// blocks the node — the same event classes routing settles as exhausted
+// failure — so the cap condition can say which test spent the attempts, not
+// just who left; "" otherwise
+func blockingTestName(read testRead, datacenterNodeID string) string {
+	if read.Test.AdvisoryOnFailure {
+		return ""
 	}
-	return names
+	status, ran := read.Statuses[datacenterNodeID]
+	if !ran || !blockingTerminalEvents[status.LatestEvent] {
+		return ""
+	}
+	return read.name()
 }
 
 // hostnameWithDetail is the shared "hostname (detail)" entry shape every
@@ -56,17 +49,11 @@ func hostnameWithDetail(hostname, detail string) string {
 	return hostname + " (" + detail + ")"
 }
 
-// cappedEntry is the cap condition's per-node entry, naming the tests that
-// spent the node's attempts
-func cappedEntry(hostname string, cappedTests []string) string {
-	return hostnameWithDetail(hostname, strings.Join(cappedTests, ", "))
-}
-
 // judgeMember buckets one member's disposition into the tick summary and
 // routes settled evidence. Group readiness never gates this — a verdict acts
 // the tick it settles, wherever its group stands. Pass graduation is the one
 // exception: it waits for the group to resolve
-func (t *tickRun) judgeMember(snapshot nodePhaseSnapshot, reads []testRead, groupOwesResolution bool, verdict memberVerdict) (memberJudgment, error) {
+func (t *tickRun) judgeMember(snapshot nodePhaseSnapshot, read testRead, groupOwesResolution bool, verdict memberVerdict) (memberJudgment, error) {
 	judgment := memberJudgment{}
 	decided := snapshot.Disposition
 	// a credit or a member the walk moved on owes this phase no launch and no
@@ -95,7 +82,7 @@ func (t *tickRun) judgeMember(snapshot nodePhaseSnapshot, reads []testRead, grou
 		}
 		return judgment, nil
 	}
-	routed, routeErr := routeResult(t.phase, snapshot, perTestSettlement(reads, snapshot.DatacenterNodeID), verdict.leavingRoute(t.failureRoute), t.graduationWaits(snapshot.Hostname, groupOwesResolution))
+	routed, routeErr := routeResult(t.phase, snapshot, testSettlement(read, snapshot.DatacenterNodeID), verdict.leavingRoute(t.failureRoute), t.graduationWaits(snapshot.Hostname, groupOwesResolution))
 	if routeErr != nil {
 		return judgment, routeErr
 	}
@@ -112,15 +99,12 @@ func (t *tickRun) judgeMember(snapshot nodePhaseSnapshot, reads []testRead, grou
 		if !routed.graduationDeferred {
 			t.outcome.Graduated = append(t.outcome.Graduated, snapshot.Hostname)
 			judgment.graduated = true
-			for _, name := range unrunAdvisoryTests(reads, snapshot.DatacenterNodeID) {
-				judgment.unrunAdvisoryTests = append(judgment.unrunAdvisoryTests, hostnameWithDetail(snapshot.Hostname, name))
-			}
 		}
 		return judgment, nil
 	}
 	judgment.routedOut = routed.routedTo != ""
 	if judgment.routedOut {
-		judgment.cappedTests = blockingTestNames(reads, snapshot.DatacenterNodeID)
+		judgment.cappedTest = blockingTestName(read, snapshot.DatacenterNodeID)
 	}
 	return judgment, nil
 }
@@ -147,8 +131,8 @@ func (t *tickRun) graduationWaits(hostname string, groupOwesResolution bool) boo
 // settleOutOfCohort plans the evidence of a member live state keeps out of
 // the cohort: a pass the graduation rule holds waits like a counted member's,
 // and the rest settle as excluded evidence
-func (t *tickRun) settleOutOfCohort(snapshot nodePhaseSnapshot, reads []testRead, verdict memberVerdict) (routedPlan, error) {
-	settlement := perTestSettlement(reads, snapshot.DatacenterNodeID)
+func (t *tickRun) settleOutOfCohort(snapshot nodePhaseSnapshot, read testRead, verdict memberVerdict) (routedPlan, error) {
+	settlement := testSettlement(read, snapshot.DatacenterNodeID)
 	if snapshot.Disposition == dispositionSettledPass && t.graduationWaits(snapshot.Hostname, false) {
 		return routeResult(t.phase, snapshot, settlement, verdict.leavingRoute(t.failureRoute), true)
 	}
@@ -199,16 +183,16 @@ type groupJudgment struct {
 // the phase's evidence read, then the fold into per-node dispositions — the
 // one sequence every settlement pass this tick needs. The memo behind the
 // read makes it happen once; judging the snapshots is left to the caller
-func (t *tickRun) snapshotsFor(ctx workflow.Context, hostnames []string) ([]NodeRef, []testRead, []nodePhaseSnapshot, error) {
+func (t *tickRun) snapshotsFor(ctx workflow.Context, hostnames []string) ([]NodeRef, testRead, []nodePhaseSnapshot, error) {
 	members, refErr := t.memberRefs(hostnames)
 	if refErr != nil {
-		return nil, nil, nil, refErr
+		return nil, testRead{}, nil, refErr
 	}
-	reads, snapshots, foldErr := t.m.readPhaseSnapshots(ctx, t.tick, t.phase, members)
+	read, snapshots, foldErr := t.m.readPhaseSnapshots(ctx, t.tick, t.phase, members)
 	if foldErr != nil {
-		return nil, nil, nil, foldErr
+		return nil, testRead{}, nil, foldErr
 	}
-	return members, reads, snapshots, nil
+	return members, read, snapshots, nil
 }
 
 // memberVerdicts reads every discovered member's state from the record the
@@ -231,7 +215,7 @@ func (t *tickRun) memberVerdicts(snapshots []nodePhaseSnapshot) (map[string]memb
 // judgeGroup is the one judgment a withheld and a ready group share: a hold
 // gates launches only, so a withheld group's evidence must settle alike
 func (t *tickRun) judgeGroup(ctx workflow.Context, group GroupReadiness) (groupJudgment, []PlannedAction, error) {
-	_, reads, snapshots, err := t.snapshotsFor(ctx, group.Members)
+	_, read, snapshots, err := t.snapshotsFor(ctx, group.Members)
 	if err != nil {
 		return groupJudgment{}, nil, err
 	}
@@ -251,15 +235,13 @@ func (t *tickRun) judgeGroup(ctx workflow.Context, group GroupReadiness) (groupJ
 	}
 	owesRuns = owesRuns || heldOwes
 	judgment := groupJudgment{allGraduated: len(snapshots) > 0}
-	var advisoryGaps []string
 	for _, snapshot := range snapshots {
 		verdict := verdicts[snapshot.Hostname]
-		judged, judgeErr := t.judgeMember(snapshot, reads, owesRuns, verdict)
+		judged, judgeErr := t.judgeMember(snapshot, read, owesRuns, verdict)
 		if judgeErr != nil {
 			return groupJudgment{}, nil, judgeErr
 		}
 		judgment.actions = append(judgment.actions, judged.actions...)
-		advisoryGaps = append(advisoryGaps, judged.unrunAdvisoryTests...)
 		if verdict.State == stateDue {
 			judgment.due = append(judgment.due, snapshot.NodeRef)
 		}
@@ -267,18 +249,15 @@ func (t *tickRun) judgeGroup(ctx workflow.Context, group GroupReadiness) (groupJ
 			judgment.allGraduated = false
 		}
 		if judged.routedOut {
-			t.group(group.Group).routedAtCap = append(t.group(group.Group).routedAtCap, cappedEntry(snapshot.Hostname, judged.cappedTests))
+			t.group(group.Group).routedAtCap = append(t.group(group.Group).routedAtCap, hostnameWithDetail(snapshot.Hostname, judged.cappedTest))
 		}
 	}
 	// a park withholds launches only, so the planner's observation records still land here
-	observed, launches, launchErr := planPhaseLaunches(t.phase, group.Group, snapshots, reads, group.EffectiveQuorum, verdicts, t.tick.repairingHoldsChange)
+	observed, launches, launchErr := planPhaseLaunches(t.phase, group.Group, snapshots, read, group.EffectiveQuorum, verdicts, t.tick.repairingHoldsChange)
 	if launchErr != nil {
 		return groupJudgment{}, nil, launchErr
 	}
 	judgment.actions = append(judgment.actions, observed...)
-	if len(advisoryGaps) > 0 {
-		t.conditions = append(t.conditions, advisoryUnrunCondition(t.phase, group.Group, advisoryGaps))
-	}
 	return judgment, launches, nil
 }
 
@@ -352,7 +331,7 @@ func (t *tickRun) judgeUnlaunchablePass(ctx workflow.Context, discovered *Discov
 	heldPassByGroup := map[string][]string{}
 	unlaunchableHostnames := append(discovered.NonLaunchable(), discovered.Resolving()...)
 	if len(unlaunchableHostnames) > 0 {
-		_, reads, snapshots, err := t.snapshotsFor(ctx, unlaunchableHostnames)
+		_, read, snapshots, err := t.snapshotsFor(ctx, unlaunchableHostnames)
 		if err != nil {
 			return err
 		}
@@ -379,7 +358,7 @@ func (t *tickRun) judgeUnlaunchablePass(ctx workflow.Context, discovered *Discov
 			default:
 				return refuseState(snapshot.Hostname, verdict, "unlaunchable settlement")
 			}
-			routed, planErr := t.settleOutOfCohort(snapshot, reads, verdict)
+			routed, planErr := t.settleOutOfCohort(snapshot, read, verdict)
 			if planErr != nil {
 				return planErr
 			}
@@ -405,7 +384,7 @@ func (t *tickRun) judgeUnlaunchablePass(ctx workflow.Context, discovered *Discov
 				}
 			case stateComing, stateIgnored:
 				if routed.routedTo != "" {
-					t.group(group).routedAtCap = append(t.group(group).routedAtCap, cappedEntry(snapshot.Hostname, blockingTestNames(reads, snapshot.DatacenterNodeID)))
+					t.group(group).routedAtCap = append(t.group(group).routedAtCap, hostnameWithDetail(snapshot.Hostname, blockingTestName(read, snapshot.DatacenterNodeID)))
 				}
 			}
 		}
@@ -444,19 +423,10 @@ func (t *tickRun) judgeReadyGroups(ctx workflow.Context, selected *SelectResult)
 			return retestErr
 		}
 		actions = append(actions, retest...)
+		// the group's one launch, if any, lifts out for composition
 		for _, action := range launches {
-			plan := t.group(group.Group).due
-			if plan == nil {
-				plan = &dueLaunches{testNames: map[string]bool{}}
-				t.group(group.Group).due = plan
-				t.dueGroups = append(t.dueGroups, group.Group)
-			}
-			if len(plan.cohort) > 0 && !slices.Equal(plan.cohort, action.Nodes) {
-				return fmt.Errorf("group %s launch plan got two cohorts; refusing a producer bug", group.Group)
-			}
-			plan.cohort, plan.waiting = action.Nodes, judgment.due
-			plan.launchReasons = action.LaunchReasons
-			plan.testNames[action.testName()] = true
+			t.group(group.Group).due = &dueLaunches{cohort: action.Nodes, waiting: judgment.due, launchReasons: action.LaunchReasons}
+			t.dueGroups = append(t.dueGroups, group.Group)
 		}
 		// a group whose every counted member settled passed has completed the
 		// campaign its threshold override admitted; empty groups never

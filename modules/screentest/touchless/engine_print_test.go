@@ -296,7 +296,8 @@ func TestResetLineWordsAnUnnamedUnit(t *testing.T) {
 		"  reset snst for an unnamed domain: 0 node(s), earlier results cleared": {Unit: groupingUnitDomain},
 		"  reset snst for rack dom1-r1: 0 node(s), earlier results cleared":      {Unit: groupingUnitRack, RackName: "dom1-r1"},
 	} {
-		if got := resetLine("reset", []string{"snst"}, action); got != want {
+		action.ResetTest = suite{ScriptName: "st", WorkflowName: "snst"}
+		if got := resetLine("reset", action); got != want {
 			t.Errorf("resetLine(%+v) = %q, want %q", action, got, want)
 		}
 	}

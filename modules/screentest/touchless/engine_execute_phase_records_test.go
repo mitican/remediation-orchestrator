@@ -25,7 +25,7 @@ func launchBatch(group string, hostnames ...string) []PlannedAction {
 	}
 	observation := newRecordAction(pipeline.PhaseSNST, nodes,
 		pipeline.NodeTransitionPhaseSkipped, pipeline.PhaseStatusSkipped, pipeline.ReasonCodeNone, "waiting")
-	launch := newLaunchAction(pipeline.PhaseSNST, groupingUnitNode, nodes, "screen.star", "screen_wf", "snst-"+group, group, 1, 0, nil, nil, nil)
+	launch := newLaunchAction(pipeline.PhaseSNST, groupingUnitNode, nodes, "screen.star", "screen_wf", group, 1, 0, nil, nil, nil)
 	return []PlannedAction{observation, launch}
 }
 

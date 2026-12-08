@@ -25,7 +25,7 @@ func TestSchemaFieldsInDurablePipelineSpec(t *testing.T) {
 		TestEntryPoint: v3.TestEntryPoint{Reference: "diagnostic:check", TestType: "SNST"},
 		Criteria:       []v3.Criterion{{CriterionID: "throughput", MetricName: "rate", Operation: "GE", Limit: float64(42)}},
 	}
-	want := &pipelineSpec{Name: "example", Phases: []phaseSpec{{Suites: []suite{{Invocations: []specInvocation{invocation}}}}}}
+	want := &pipelineSpec{Name: "example", Phases: []phaseSpec{{Suite: suite{Invocations: []specInvocation{invocation}}}}}
 	encoded, err := json.Marshal(&scriptrt.DurableValue{Value: want})
 	if err != nil {
 		t.Fatal(err)

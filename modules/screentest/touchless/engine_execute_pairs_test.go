@@ -19,21 +19,19 @@ import (
 
 // a pair dispatch in available mode has floor one over the combined cohort
 func TestPlanDispatchPairFloor(t *testing.T) {
-	phase := phaseSpec{Name: "MNST", Role: "screening", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 2}
-	tests := []suite{{SuiteName: "mnst", ScriptName: "st", WorkflowName: "mnst"}}
+	phase := phaseSpec{Name: "MNST", Role: "screening", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 2,
+		Suite: suite{ScriptName: "st", WorkflowName: "mnst"}}
 	first := &dueLaunches{
 		cohort:        []NodeRef{{Hostname: "n1"}, {Hostname: "n2"}},
-		testNames:     map[string]bool{tests[0].name(): true},
 		launchReasons: map[string]string{"n1": "retry"},
 	}
 	second := &dueLaunches{
 		cohort:        []NodeRef{{Hostname: "n3"}},
-		testNames:     map[string]bool{tests[0].name(): true},
 		launchReasons: map[string]string{"n3": "first launch"},
 	}
 
 	due := map[string]*dueLaunches{"g1": first, "g2": second}
-	batch, err := planDispatch(phase, tests, []string{"g1", "g2"}, []string{"g1", "g2"}, due, 30)
+	batch, err := planDispatch(phase, []string{"g1", "g2"}, []string{"g1", "g2"}, due, 30)
 	if err != nil {
 		t.Fatalf("planDispatch: %v", err)
 	}
@@ -56,23 +54,6 @@ func TestPlanDispatchPairFloor(t *testing.T) {
 		if action.LaunchReasons["n1"] != "retry" || action.LaunchReasons["n3"] != "first launch" {
 			t.Errorf("launch reasons = %v, want both groups' reasons merged", action.LaunchReasons)
 		}
-	}
-}
-
-// a test neither partner owes never launches for the pair
-func TestPlanDispatchPairSkipsUnownedTest(t *testing.T) {
-	phase := phaseSpec{Name: "MNST", Role: "screening", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 2}
-	tests := []suite{{SuiteName: "mnst", ScriptName: "st", WorkflowName: "mnst"}}
-	first := &dueLaunches{cohort: []NodeRef{{Hostname: "n1"}}, testNames: map[string]bool{}}
-	second := &dueLaunches{cohort: []NodeRef{{Hostname: "n2"}}, testNames: map[string]bool{}}
-
-	due := map[string]*dueLaunches{"g1": first, "g2": second}
-	batch, err := planDispatch(phase, tests, []string{"g1", "g2"}, []string{"g1", "g2"}, due, 0)
-	if err != nil {
-		t.Fatalf("planDispatch: %v", err)
-	}
-	if len(batch.actions) != 0 {
-		t.Errorf("actions = %d, want none when neither partner owes the test", len(batch.actions))
 	}
 }
 
@@ -327,13 +308,13 @@ func TestExecuteTestRoundsLateNodeDispatchesAlone(t *testing.T) {
 // composition reads labels only: a rack-labeled launch unit batches and
 // pairs through the same step with no unit named anywhere
 func TestPlanDispatchesComposesAnyLabel(t *testing.T) {
-	tests := []suite{{SuiteName: "fast_in_rack", ScriptName: "st", WorkflowName: "fast_in_rack"}}
 	due := map[string]*dueLaunches{}
 	for _, group := range []string{"g1", "g2", "g3"} {
-		due[group] = &dueLaunches{cohort: []NodeRef{{Hostname: "h-" + group, Rack: "rk-" + group}}, testNames: map[string]bool{tests[0].name(): true}}
+		due[group] = &dueLaunches{cohort: []NodeRef{{Hostname: "h-" + group, Rack: "rk-" + group}}}
 	}
 	labelOf := map[string]string{"g1": "rack-r1", "g2": "rack-r1", "g3": "rack-r2"}
-	phase := phaseSpec{Name: "FAST_IN_RACK", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 1, LaunchUnit: groupingUnitRack, Suites: tests}
+	phase := phaseSpec{Name: "FAST_IN_RACK", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 1, LaunchUnit: groupingUnitRack,
+		Suite: suite{ScriptName: "st", WorkflowName: "fast_in_rack"}}
 
 	batches, waiting, err := planDispatches(phase, []string{"g3", "g2", "g1"}, labelOf, due, 1)
 	if err != nil {
@@ -366,11 +347,11 @@ func TestPlanDispatchesComposesAnyLabel(t *testing.T) {
 	}
 }
 
-// a batched test runs only on the groups owing it, so batching never reruns
-// a settled test; a paired test still runs over the whole pair
-func TestPlanDispatchCarriesATestOnlyToItsOwners(t *testing.T) {
-	tests := []suite{{
-		SuiteName: "SNST", ScriptName: "st", WorkflowName: "dispatch",
+// a dispatch carries the phase suite's invocations over every due group it
+// batches or pairs
+func TestPlanDispatchCarriesThePhaseInvocations(t *testing.T) {
+	test := suite{
+		ScriptName: "st", WorkflowName: "dispatch",
 		Invocations: []specInvocation{
 			{
 				TestEntryPoint: v3.TestEntryPoint{Reference: "node-check:extended", TestType: "SNST"},
@@ -380,14 +361,14 @@ func TestPlanDispatchCarriesATestOnlyToItsOwners(t *testing.T) {
 			},
 			{TestEntryPoint: v3.TestEntryPoint{Reference: "node-check:baseline", TestType: "SNST"}},
 		},
-	}}
+	}
 	due := map[string]*dueLaunches{
-		"a": {cohort: []NodeRef{{Hostname: "a"}}, testNames: map[string]bool{}},
-		"b": {cohort: []NodeRef{{Hostname: "b"}}, testNames: map[string]bool{tests[0].name(): true}},
+		"a": {cohort: []NodeRef{{Hostname: "a"}}},
+		"b": {cohort: []NodeRef{{Hostname: "b"}}},
 	}
 	cohort := func(combine int) []string {
-		phase := phaseSpec{Name: "SNST", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: combine}
-		batch, err := planDispatch(phase, tests, []string{"dom-a"}, []string{"a", "b"}, due, 0)
+		phase := phaseSpec{Name: "SNST", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: combine, Suite: test}
+		batch, err := planDispatch(phase, []string{"dom-a"}, []string{"a", "b"}, due, 0)
 		if err != nil {
 			t.Fatalf("planDispatch combine %d: %v", combine, err)
 		}
@@ -395,13 +376,13 @@ func TestPlanDispatchCarriesATestOnlyToItsOwners(t *testing.T) {
 			t.Fatalf("combine %d actions = %d, want 1", combine, len(batch.actions))
 		}
 		action := batch.actions[0]
-		if !reflect.DeepEqual(action.Invocations, tests[0].Invocations) {
-			t.Errorf("combine %d invocations = %#v, want %#v", combine, action.Invocations, tests[0].Invocations)
+		if !reflect.DeepEqual(action.Invocations, test.Invocations) {
+			t.Errorf("combine %d invocations = %#v, want %#v", combine, action.Invocations, test.Invocations)
 		}
 		return hostnamesOf(action.Nodes)
 	}
-	if got := cohort(1); !slices.Equal(got, []string{"b"}) {
-		t.Errorf("single cohort = %v, want b alone", got)
+	if got := cohort(1); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("batched cohort = %v, want both due groups", got)
 	}
 	if got := cohort(2); !slices.Equal(got, []string{"a", "b"}) {
 		t.Errorf("pair cohort = %v, want the whole pair", got)

@@ -8,7 +8,6 @@ package touchless
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
@@ -20,7 +19,6 @@ import (
 // name at load so the reader holds no catalog knowledge. An advisory suite's
 // failure never blocks the phase
 type suite struct {
-	SuiteName         string
 	ScriptName        string
 	WorkflowName      string
 	AdvisoryOnFailure bool
@@ -52,13 +50,14 @@ type specInvocation struct {
 }
 
 // name keeps dispatch suites separate in tick caches and launch plans even
-// when they resolve to the same validator; the suite key is unique because
-// load refuses a suite at two phases. Legacy evidence remains unscoped.
-func (t suite) name() string {
+// when they resolve to the same validator; the phase tells them apart
+// because a phase runs one suite and load refuses a suite at two phases.
+// Legacy evidence remains unscoped.
+func (t suite) name(phase pipeline.PhaseType) string {
 	name := t.validatorName()
 	if len(t.Invocations) > 0 {
 		// the label keeps its historical "phase=" form because it appears in recorded condition text
-		return fmt.Sprintf("%s[phase=%q]", name, t.SuiteName)
+		return fmt.Sprintf("%s[phase=%q]", name, phase)
 	}
 	return name
 }
@@ -150,30 +149,27 @@ func timelyReturns(nodes []NodeRef, remediation map[string]remediationEvents, pa
 
 // dropReturnedCancels reads a cancel the node returned after as no run, so
 // the fold and the launch planner both owe that test a fresh attempt. The
-// reads' maps are the tick memo's, so a changed one is copied
-func dropReturnedCancels(reads []testRead, nodes []NodeRef, remediation map[string]remediationEvents, route failureRoute) []testRead {
-	out := make([]testRead, len(reads))
-	for i, read := range reads {
-		out[i] = read
-		copied := false
-		for _, node := range nodes {
-			status, ok := read.Statuses[node.DatacenterNodeID]
-			if !ok || status.LatestEvent != EventCanceled || !returnedSince(route, status.LastEventAt, remediation[node.Hostname]) {
-				continue
-			}
-			if !copied {
-				// the memo spans every node the tick read; copying it whole per group
-				// would cost the whole population each time
-				trimmed := make(map[string]nodeTestStatus, len(nodes))
-				for _, asked := range nodes {
-					if recorded, ok := read.Statuses[asked.DatacenterNodeID]; ok {
-						trimmed[asked.DatacenterNodeID] = recorded
-					}
-				}
-				out[i].Statuses, copied = trimmed, true
-			}
-			delete(out[i].Statuses, node.DatacenterNodeID)
+// read's map is the tick memo's, so a changed one is copied
+func dropReturnedCancels(read testRead, nodes []NodeRef, remediation map[string]remediationEvents, route failureRoute) testRead {
+	out := read
+	copied := false
+	for _, node := range nodes {
+		status, ok := read.Statuses[node.DatacenterNodeID]
+		if !ok || status.LatestEvent != EventCanceled || !returnedSince(route, status.LastEventAt, remediation[node.Hostname]) {
+			continue
 		}
+		if !copied {
+			// the memo spans every node the tick read; copying it whole per group
+			// would cost the whole population each time
+			trimmed := make(map[string]nodeTestStatus, len(nodes))
+			for _, asked := range nodes {
+				if recorded, ok := read.Statuses[asked.DatacenterNodeID]; ok {
+					trimmed[asked.DatacenterNodeID] = recorded
+				}
+			}
+			out.Statuses, copied = trimmed, true
+		}
+		delete(out.Statuses, node.DatacenterNodeID)
 	}
 	return out
 }
@@ -195,37 +191,23 @@ func mapTestEvent(eventType string, runs int) (history.EventType, int, error) {
 	}
 }
 
-// testRead pairs one test with its read statuses keyed by node identity, so
-// a read can never be attributed to the wrong test or the wrong node
+// testRead pairs one phase's test with its read statuses keyed by node
+// identity, so a read can never be attributed to the wrong test or the wrong node
 type testRead struct {
+	Phase    pipeline.PhaseType
 	Test     suite
 	Statuses map[string]nodeTestStatus
 }
 
-// unrunAdvisoryTests names the advisory tests a node carries no run for —
-// absent and NONE are the same fact: the advisory test never ran
-func unrunAdvisoryTests(reads []testRead, datacenterNodeID string) []string {
-	var names []string
-	for _, read := range reads {
-		if !read.Test.AdvisoryOnFailure {
-			continue
-		}
-		status, ran := read.Statuses[datacenterNodeID]
-		if !ran || status.LatestEvent == EventNone {
-			names = append(names, read.Test.name())
-		}
-	}
-	return names
+// name is the read test's identity label
+func (r testRead) name() string {
+	return r.Test.name(r.Phase)
 }
 
-// planPhaseEvidence folds each node's per-test statuses into its phase
-// snapshot; an absent test reads as no recorded history, so it can never
-// silently pass
-func planPhaseEvidence(phase phaseSpec, nodes []NodeRef, reads []testRead, remediation map[string]remediationEvents, route failureRoute, marks map[string]retestMarks) ([]nodePhaseSnapshot, error) {
-	if len(reads) == 0 {
-		return nil, fmt.Errorf("phase %s resolved no tests; a phase with no tests has no evidence to read", phase.Name)
-	}
-
+// planPhaseEvidence folds each node's status for the phase's test into its
+// phase snapshot; an absent status reads as no recorded history, so it can
+// never silently pass
+func planPhaseEvidence(phase phaseSpec, nodes []NodeRef, read testRead, remediation map[string]remediationEvents, route failureRoute, marks map[string]retestMarks) ([]nodePhaseSnapshot, error) {
 	seen := make(map[string]bool, len(nodes))
 	snapshots := make([]nodePhaseSnapshot, 0, len(nodes))
 	for _, node := range nodes {
@@ -237,22 +219,18 @@ func planPhaseEvidence(phase phaseSpec, nodes []NodeRef, reads []testRead, remed
 		}
 		seen[node.DatacenterNodeID] = true
 
-		evidence := make([]testEvidence, 0, len(reads))
-		for _, read := range reads {
-			entry := testEvidence{
-				TestName:          read.Test.name(),
-				LatestEvent:       EventNone,
-				AdvisoryOnFailure: read.Test.AdvisoryOnFailure,
-			}
-			if status, ok := read.Statuses[node.DatacenterNodeID]; ok {
-				entry.LatestEvent = status.LatestEvent
-				entry.NumberOfRuns = status.NumberOfRuns
-				entry.RunsByEvent = status.RunsByEvent
-				entry.ReturnPolicy = returnPolicyFor(route, status, remediation[node.Hostname])
-			}
-			evidence = append(evidence, entry)
+		evidence := testEvidence{
+			TestName:          read.name(),
+			LatestEvent:       EventNone,
+			AdvisoryOnFailure: read.Test.AdvisoryOnFailure,
 		}
-		verdict, runs, runsByEvent, policy, err := foldPhaseEvidence(evidence, phase.MaxTestRuns, route.routed)
+		if status, ok := read.Statuses[node.DatacenterNodeID]; ok {
+			evidence.LatestEvent = status.LatestEvent
+			evidence.NumberOfRuns = status.NumberOfRuns
+			evidence.RunsByEvent = status.RunsByEvent
+			evidence.ReturnPolicy = returnPolicyFor(route, status, remediation[node.Hostname])
+		}
+		verdict, runs, runsByEvent, policy, err := foldPhaseEvidence(evidence)
 		if err != nil {
 			return nil, fmt.Errorf("fold evidence for node %s at phase %s: %w", node.Hostname, phase.Name, err)
 		}
@@ -273,20 +251,15 @@ func planPhaseEvidence(phase phaseSpec, nodes []NodeRef, reads []testRead, remed
 	return snapshots, nil
 }
 
-// perTestSettlement renders one node's per-test evidence for a once-fired
-// settlement record; never for the dedup-collapsed failure record, where run
-// counts would mint a new row every attempt
-func perTestSettlement(reads []testRead, datacenterNodeID string) string {
-	parts := make([]string, 0, len(reads))
-	for _, read := range reads {
-		status, ok := read.Statuses[datacenterNodeID]
-		if !ok {
-			parts = append(parts, read.Test.name()+": no recorded run")
-			continue
-		}
-		parts = append(parts, fmt.Sprintf("%s: %s after %d run(s)", read.Test.name(), status.LatestEvent, status.NumberOfRuns))
+// testSettlement renders one node's evidence for a once-fired settlement
+// record; never for the dedup-collapsed failure record, where run counts
+// would mint a new row every attempt
+func testSettlement(read testRead, datacenterNodeID string) string {
+	status, ok := read.Statuses[datacenterNodeID]
+	if !ok {
+		return read.name() + ": no recorded run"
 	}
-	return strings.Join(parts, ", ")
+	return fmt.Sprintf("%s: %s after %d run(s)", read.name(), status.LatestEvent, status.NumberOfRuns)
 }
 
 // RecordedStory is the projection's current claim about one node, in exactly

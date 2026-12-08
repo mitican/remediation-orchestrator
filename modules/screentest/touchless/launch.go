@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// The launch planner: which tests a ready group dispatches this tick, on
-// whom, with what floor — and the receipts their outcomes earn. Pure —
+// The launch planner: whether a ready group dispatches its phase's test this
+// tick, on whom, with what floor — and the receipts outcomes earn. Pure —
 // cohort rules in, actions out
 package touchless
 
@@ -37,7 +37,7 @@ func canceledParkRecord(phase phaseSpec, node NodeRef) PlannedAction {
 // The park raises no condition of its own: the gate's review names it. An
 // unrouted park suppresses launches only — observations still return, since a
 // withheld group's evidence still needs recording
-func planPhaseLaunches(phase phaseSpec, group string, snapshots []nodePhaseSnapshot, reads []testRead, quorum int, verdicts map[string]memberVerdict, repairingHoldsChange bool) (observations, launches []PlannedAction, err error) {
+func planPhaseLaunches(phase phaseSpec, group string, snapshots []nodePhaseSnapshot, read testRead, quorum int, verdicts map[string]memberVerdict, repairingHoldsChange bool) (observations, launches []PlannedAction, err error) {
 	if group == "" {
 		return nil, nil, fmt.Errorf("phase %s launch planning got no group label; refusing a producer bug", phase.Name)
 	}
@@ -139,15 +139,13 @@ func planPhaseLaunches(phase phaseSpec, group string, snapshots []nodePhaseSnaps
 	if err != nil {
 		return nil, nil, err
 	}
-	stagger := int(phase.Stagger / time.Second)
-	for _, read := range reads {
-		if !testNeedsRun(read.Test, read.Statuses, cohort, phase.MaxTestRuns) {
-			continue
-		}
-		launches = append(launches, newLaunchAction(phase.Name, phase.LaunchUnit, cohort,
-			read.Test.ScriptName, read.Test.WorkflowName, read.Test.SuiteName, group, floor, stagger, launchReasons, read.Test.Tags, read.Test.Invocations))
+	if !testNeedsRun(read.Test, read.Statuses, cohort, phase.MaxTestRuns) {
+		return actions, nil, nil
 	}
-	return actions, launches, nil
+	stagger := int(phase.Stagger / time.Second)
+	launch := newLaunchAction(phase.Name, phase.LaunchUnit, cohort,
+		read.Test.ScriptName, read.Test.WorkflowName, group, floor, stagger, launchReasons, read.Test.Tags, read.Test.Invocations)
+	return actions, []PlannedAction{launch}, nil
 }
 
 // groupOwesResolution reports whether any member's state leaves the group's
@@ -198,7 +196,7 @@ func planRetestReset(phase phaseSpec, members []retestCandidate, waiting int) ([
 	if !returned {
 		return nil, nil
 	}
-	return []PlannedAction{newResetPhaseTestAction(phase.Name, phase.GroupingUnit, unit, phase.Suites)}, nil
+	return []PlannedAction{newResetPhaseTestAction(phase.Name, phase.GroupingUnit, unit, phase.Suite)}, nil
 }
 
 // keepsCampaignOpen reports a member whose work at the phase it owes is
@@ -327,7 +325,7 @@ func planLaunchReceipts(launches []launchReport) ([]PlannedAction, error) {
 				}
 			}
 			if len(nodes) == 0 {
-				return nil, fmt.Errorf("refused launch of %s named no blocked nodes from its own action; refusing a producer bug", launch.Action.SuiteName)
+				return nil, fmt.Errorf("refused launch of %s named no blocked nodes from its own action; refusing a producer bug", launch.Action.Phase)
 			}
 			record := newRecordAction(launch.Action.Phase, nodes,
 				pipeline.NodeTransitionPhaseSkipped, pipeline.PhaseStatusSkipped, pipeline.ReasonCodeNone,
@@ -361,10 +359,10 @@ func planLaunchReceipts(launches []launchReport) ([]PlannedAction, error) {
 				}
 			}
 			if total == 0 {
-				return nil, fmt.Errorf("launch of %s reported hostnames outside its own action; refusing a producer bug", launch.Action.SuiteName)
+				return nil, fmt.Errorf("launch of %s reported hostnames outside its own action; refusing a producer bug", launch.Action.Phase)
 			}
 			for _, reason := range slices.Sorted(maps.Keys(nodesByReason)) {
-				text := "started " + launch.Action.SuiteName
+				text := "started " + string(launch.Action.Phase)
 				if reason != "" {
 					text += "; " + reason
 				}
@@ -375,7 +373,7 @@ func planLaunchReceipts(launches []launchReport) ([]PlannedAction, error) {
 				receipts = append(receipts, record)
 			}
 		default:
-			return nil, fmt.Errorf("launch of %s reported neither a failure, a refusal, nor a launched node; refusing a producer bug", launch.Action.SuiteName)
+			return nil, fmt.Errorf("launch of %s reported neither a failure, a refusal, nor a launched node; refusing a producer bug", launch.Action.Phase)
 		}
 	}
 	return receipts, nil

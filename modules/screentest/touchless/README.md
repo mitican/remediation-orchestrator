@@ -153,11 +153,13 @@ loads.
   them are trimmed and upper-cased like phase names, so `"snst"` and
   `"SNST"` name the same suite and two keys that normalise alike are
   refused. A dispatch run (a suite with `invocations`) records its phase's
-  name as its `phase_name`, which one suite per phase makes unique; the
-  suite key is only a label. A suite without `invocations` may take any key,
-  but its validator (`script_name`/`workflow_name`) must back no other
-  suite, since its evidence reads cannot tell suites apart; dispatch suites
-  may share a validator.
+  name as its `phase_name`, which one suite per phase makes unique. The
+  suite key only matches a phase's reference to its suite: launch receipts
+  and a dispatch suite's test label name the phase. A suite without
+  `invocations` may take any key, but its validator
+  (`script_name`/`workflow_name`) must back no other suite, since its
+  evidence reads cannot tell suites apart; dispatch suites may share a
+  validator.
 - `advisory_on_failure`: a phase whose only suite is advisory is a trial
   phase. Any recorded outcome (passed, failed or canceled) passes the node,
   so it records results without ever gating graduation; a node with no

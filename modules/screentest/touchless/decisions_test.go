@@ -89,249 +89,112 @@ func TestDecideDispositionIsTotalOverKnownEvents(t *testing.T) {
 func TestFoldPhaseEvidence(t *testing.T) {
 	tests := []struct {
 		name            string
-		evidence        []testEvidence
+		evidence        testEvidence
 		want            history.EventType
 		wantRuns        int
 		wantFailedCount int
 		wantCredited    bool
 		wantErr         string
-		// routed declares a failure route; the cap is 3 throughout
-		routed bool
 	}{
 		{
 			name:     "single required test passed",
-			evidence: []testEvidence{{TestName: "nccl", LatestEvent: EventPassed, NumberOfRuns: 2}},
+			evidence: testEvidence{TestName: "nccl", LatestEvent: EventPassed, NumberOfRuns: 2},
 			want:     EventPassed, wantRuns: 2,
 		},
 		{
-			// the advisory failure is recorded elsewhere; it never blocks
-			name: "advisory failure does not block the pass",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventPassed, NumberOfRuns: 1},
-				{TestName: "probe", LatestEvent: EventFailed, NumberOfRuns: 1, AdvisoryOnFailure: true},
-			},
-			want: EventPassed, wantRuns: 1,
+			name:     "required failure blocks",
+			evidence: testEvidence{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 1},
+			want:     EventFailed, wantRuns: 1,
 		},
 		{
-			name: "required failure blocks",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 1},
-				{TestName: "bw", LatestEvent: EventPassed, NumberOfRuns: 1},
-			},
-			want: EventFailed, wantRuns: 1,
+			// the run count and its per-event breakdown are the test's own
+			name:     "run count and its breakdown come from the test",
+			evidence: testEvidence{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 3, RunsByEvent: map[history.EventType]int{EventFailed: 1}},
+			want:     EventFailed, wantRuns: 3, wantFailedCount: 1,
 		},
 		{
-			// exhaustion is any-required-test-at-cap, so runs fold as max
-			name: "runs fold as the max over blocking tests",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 3},
-				{TestName: "bw", LatestEvent: EventUnknown, NumberOfRuns: 1},
-			},
-			want: EventFailed, wantRuns: 3,
+			name:     "a vanished run blocks",
+			evidence: testEvidence{TestName: "nccl", LatestEvent: EventUnknown, NumberOfRuns: 2},
+			want:     EventUnknown, wantRuns: 2,
 		},
 		{
-			// the run count and its per-event breakdown come from the same
-			// blocking test -- the one with the most runs -- so the reported
-			// pair is a combination that test actually produced
-			name: "run count and its breakdown come from the same blocking test",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 3, RunsByEvent: map[history.EventType]int{EventFailed: 1}},
-				{TestName: "bw", LatestEvent: EventFailed, NumberOfRuns: 2, RunsByEvent: map[history.EventType]int{EventFailed: 2}},
-				{TestName: "gpu", LatestEvent: EventPassed, NumberOfRuns: 3, RunsByEvent: map[history.EventType]int{EventFailed: 2}},
-			},
-			want: EventFailed, wantRuns: 3, wantFailedCount: 1,
+			// a node mid-test must not be moved
+			name:     "a running test holds the fold",
+			evidence: testEvidence{TestName: "nccl", LatestEvent: EventRunning, NumberOfRuns: 1},
+			want:     EventRunning, wantRuns: 1,
 		},
 		{
-			// testA has 3 runs/1 failure, testB has 2 runs/2 failures; the
-			// two counts must come from one test, not from
-			// maxing runs and failures independently across both (which would
-			// report 3 runs/2 failures, a combination neither test had)
-			name: "exhaustion pair reported for exactly one of two blocking tests",
-			evidence: []testEvidence{
-				{TestName: "testA", LatestEvent: EventFailed, NumberOfRuns: 3, RunsByEvent: map[history.EventType]int{EventFailed: 1}},
-				{TestName: "testB", LatestEvent: EventFailed, NumberOfRuns: 2, RunsByEvent: map[history.EventType]int{EventFailed: 2}},
-			},
-			want: EventFailed, wantRuns: 3, wantFailedCount: 1,
-		},
-		{
-			name: "failure is more definite than a vanished run",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventUnknown, NumberOfRuns: 2},
-				{TestName: "bw", LatestEvent: EventFailed, NumberOfRuns: 1},
-			},
-			want: EventFailed, wantRuns: 2,
-		},
-		{
-			// a node mid-test must not be moved, advisory or not
-			name: "any running test holds the fold",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventPassed, NumberOfRuns: 1},
-				{TestName: "probe", LatestEvent: EventRunning, NumberOfRuns: 1, AdvisoryOnFailure: true},
-			},
-			want: EventRunning, wantRuns: 1,
-		},
-		{
-			name: "required cancellation surfaces",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventCanceled, NumberOfRuns: 1},
-				{TestName: "bw", LatestEvent: EventPassed, NumberOfRuns: 1},
-			},
-			want: EventCanceled, wantRuns: 1,
-		},
-		{
-			// with no route the exhaustion parks too, and the cancel names the park
-			name: "cancellation wins over a sibling's unrouted exhausted failure",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 3},
-				{TestName: "bw", LatestEvent: EventCanceled, NumberOfRuns: 1},
-			},
-			want: EventCanceled, wantRuns: 1,
-		},
-		{
-			// a routed exhaustion is coming, which outranks a park
-			name: "a routed exhausted failure wins over a sibling's cancellation",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 3},
-				{TestName: "bw", LatestEvent: EventCanceled, NumberOfRuns: 1},
-			},
-			routed: true,
-			want:   EventFailed, wantRuns: 3,
-		},
-		{
-			name: "a routed failure under the cap leaves the cancellation parking",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 2},
-				{TestName: "bw", LatestEvent: EventCanceled, NumberOfRuns: 1},
-			},
-			routed: true,
-			want:   EventCanceled, wantRuns: 1,
+			name:     "required cancellation surfaces",
+			evidence: testEvidence{TestName: "nccl", LatestEvent: EventCanceled, NumberOfRuns: 1},
+			want:     EventCanceled, wantRuns: 1,
 		},
 		{
 			name:     "never-started required test blocks as none",
-			evidence: []testEvidence{{TestName: "nccl", LatestEvent: EventNone, NumberOfRuns: 0}},
+			evidence: testEvidence{TestName: "nccl", LatestEvent: EventNone, NumberOfRuns: 0},
 			want:     EventNone, wantRuns: 0,
 		},
 		{
-			name:    "empty evidence is an error",
-			wantErr: "no test evidence",
-		},
-		{
 			name:     "zero-value event type inside evidence fails closed",
-			evidence: []testEvidence{{TestName: "nccl", LatestEvent: "", NumberOfRuns: 0}},
+			evidence: testEvidence{TestName: "nccl", LatestEvent: "", NumberOfRuns: 0},
 			wantErr:  "unrecognized event",
 		},
 		{
+			// the advisory failure is recorded elsewhere; it never blocks
+			name:     "advisory failure does not block the pass",
+			evidence: testEvidence{TestName: "probe", LatestEvent: EventFailed, NumberOfRuns: 1, AdvisoryOnFailure: true},
+			want:     EventPassed, wantRuns: 1,
+		},
+		{
 			// someone canceled the advisory test; a canceled advisory test is settled
-			name: "canceled advisory test counts as settled in an advisory-only phase",
-			evidence: []testEvidence{
-				{TestName: "probe", LatestEvent: EventCanceled, NumberOfRuns: 1, AdvisoryOnFailure: true},
-			},
-			want: EventPassed, wantRuns: 1,
+			name:     "canceled advisory test counts as settled in an advisory-only phase",
+			evidence: testEvidence{TestName: "probe", LatestEvent: EventCanceled, NumberOfRuns: 1, AdvisoryOnFailure: true},
+			want:     EventPassed, wantRuns: 1,
 		},
 		{
 			name:     "running advisory test holds an advisory-only phase",
-			evidence: []testEvidence{{TestName: "probe", LatestEvent: EventRunning, NumberOfRuns: 1, AdvisoryOnFailure: true}},
+			evidence: testEvidence{TestName: "probe", LatestEvent: EventRunning, NumberOfRuns: 1, AdvisoryOnFailure: true},
 			want:     EventRunning, wantRuns: 1,
 		},
 		{
 			// the fold fronts the fail-closed disposition switch and must be
 			// equally closed
-			name: "unrecognized event class in evidence fails closed",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: "INCOMPLETE", NumberOfRuns: 1},
-			},
-			wantErr: "unrecognized event",
-		},
-		{
-			// advisory-only phases advance on completion: settled advisory
-			// tests pass the phase regardless of their verdicts
-			name: "advisory-only phase passes when every advisory test is settled",
-			evidence: []testEvidence{
-				{TestName: "probe", LatestEvent: EventPassed, NumberOfRuns: 1, AdvisoryOnFailure: true},
-				{TestName: "probe2", LatestEvent: EventFailed, NumberOfRuns: 1, AdvisoryOnFailure: true},
-			},
-			want: EventPassed, wantRuns: 1,
+			name:     "unrecognized event class in evidence fails closed",
+			evidence: testEvidence{TestName: "nccl", LatestEvent: "INCOMPLETE", NumberOfRuns: 1},
+			wantErr:  "unrecognized event",
 		},
 		{
 			// an unsettled advisory test keeps the phase going so it actually
 			// runs — a vacuous immediate pass would defeat it
 			name:     "advisory-only phase with an unsettled advisory test launches it",
-			evidence: []testEvidence{{TestName: "probe", LatestEvent: EventNone, NumberOfRuns: 0, AdvisoryOnFailure: true}},
+			evidence: testEvidence{TestName: "probe", LatestEvent: EventNone, NumberOfRuns: 0, AdvisoryOnFailure: true},
 			want:     EventNone, wantRuns: 0,
 		},
 		{
 			// one observation settles an advisory test; a vanished run is
 			// debugged, never retried
 			name:     "advisory-only phase settles on a single run whatever its outcome",
-			evidence: []testEvidence{{TestName: "probe", LatestEvent: EventUnknown, NumberOfRuns: 1, AdvisoryOnFailure: true}},
+			evidence: testEvidence{TestName: "probe", LatestEvent: EventUnknown, NumberOfRuns: 1, AdvisoryOnFailure: true},
 			want:     EventPassed, wantRuns: 1,
 		},
 		{
-			// deliberate: an unrun advisory test never gates a node — the
-			// gates raise a notification naming it instead. Holding here
-			// would retroactively re-gate every already-passed node whenever
-			// a spec adds one mid-campaign
-			name: "required pass is not held by an unlaunched advisory test beside it",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventPassed, NumberOfRuns: 2},
-				{TestName: "probe", LatestEvent: EventNone, NumberOfRuns: 0, AdvisoryOnFailure: true},
-			},
-			want: EventPassed, wantRuns: 2,
-		},
-		{
-			// the credit two-record read settles blocking evidence: every
-			// required blocking test carries the newer attestation
-			name: "credited blocking evidence folds credited",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 3, ReturnPolicy: returnCredit},
-				{TestName: "bw", LatestEvent: EventPassed, NumberOfRuns: 1},
-			},
-			want: EventFailed, wantRuns: 3, wantCredited: true,
-		},
-		{
-			// one uncredited blocking sibling keeps the phase blocked: the
-			// credit settles the routed evidence, never a newer failure
-			name: "an uncredited blocking sibling blocks the credit",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 3, ReturnPolicy: returnCredit},
-				{TestName: "bw", LatestEvent: EventUnknown, NumberOfRuns: 1},
-			},
-			want: EventFailed, wantRuns: 3,
-		},
-		{
-			// an unrecorded required sibling has no verdict to veto the
-			// credit with: the credited failure is settled, and the unrun
-			// sibling is what the node still owes, not a re-route over it
-			name: "an unrun required sibling does not veto the credit",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 3, ReturnPolicy: returnCredit},
-				{TestName: "bw", LatestEvent: EventNone, NumberOfRuns: 0},
-			},
-			want: EventNone, wantRuns: 0,
-		},
-		{
-			// running outranks credit: a post-return manual run owns the node
-			name: "a running sibling outranks the credit",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 3, ReturnPolicy: returnCredit},
-				{TestName: "bw", LatestEvent: EventRunning, NumberOfRuns: 1},
-			},
-			want: EventRunning, wantRuns: 1,
+			// the credit two-record read settles blocking evidence the newer
+			// attestation postdates
+			name:     "credited blocking evidence folds credited",
+			evidence: testEvidence{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 3, ReturnPolicy: returnCredit},
+			want:     EventFailed, wantRuns: 3, wantCredited: true,
 		},
 		{
 			// a credit stamp on a non-blocking event is inert: the pass wins
 			// on its own and nothing is settled by attestation
-			name: "credit on a passed event is inert",
-			evidence: []testEvidence{
-				{TestName: "nccl", LatestEvent: EventPassed, NumberOfRuns: 1, ReturnPolicy: returnCredit},
-			},
-			want: EventPassed, wantRuns: 1,
+			name:     "credit on a passed event is inert",
+			evidence: testEvidence{TestName: "nccl", LatestEvent: EventPassed, NumberOfRuns: 1, ReturnPolicy: returnCredit},
+			want:     EventPassed, wantRuns: 1,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, runs, runsByEvent, policy, err := foldPhaseEvidence(tt.evidence, 3, tt.routed)
+			got, runs, runsByEvent, policy, err := foldPhaseEvidence(tt.evidence)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
@@ -351,34 +214,20 @@ func TestFoldPhaseEvidence(t *testing.T) {
 }
 
 func TestFoldPhaseEvidenceRejectsProducerBugs(t *testing.T) {
-	if _, _, _, _, err := foldPhaseEvidence([]testEvidence{
-		{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 1},
-		{TestName: "nccl", LatestEvent: EventPassed, NumberOfRuns: 1},
-	}, 3, false); err == nil {
-		t.Error("duplicate test evidence accepted instead of failing closed")
-	}
-	if _, _, _, _, err := foldPhaseEvidence([]testEvidence{
-		{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: -1},
-	}, 3, false); err == nil {
+	if _, _, _, _, err := foldPhaseEvidence(testEvidence{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: -1}); err == nil {
 		t.Error("negative run count accepted instead of failing closed")
 	}
-	if _, _, _, _, err := foldPhaseEvidence([]testEvidence{
-		{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 1, RunsByEvent: map[history.EventType]int{EventFailed: 2}},
-	}, 3, false); err == nil {
+	if _, _, _, _, err := foldPhaseEvidence(testEvidence{
+		TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 1, RunsByEvent: map[history.EventType]int{EventFailed: 2},
+	}); err == nil {
 		t.Error("failed runs exceeding counted runs accepted instead of failing closed")
 	}
-	if _, _, _, _, err := foldPhaseEvidence([]testEvidence{
-		{TestName: "nccl", LatestEvent: EventNone, NumberOfRuns: 0, ReturnPolicy: returnCredit},
-	}, 3, false); err == nil {
+	if _, _, _, _, err := foldPhaseEvidence(testEvidence{TestName: "nccl", LatestEvent: EventNone, NumberOfRuns: 0, ReturnPolicy: returnCredit}); err == nil {
 		t.Error("a credit verdict on unrecorded evidence accepted instead of failing closed")
 	}
 	// a blocking event with no counted runs is self-contradictory the same
-	// way EventNone-with-runs is; a sibling test's real run count must not
-	// mask it behind the fold's max()
-	if _, _, _, _, err := foldPhaseEvidence([]testEvidence{
-		{TestName: "nccl", LatestEvent: EventFailed, NumberOfRuns: 1},
-		{TestName: "gpu-burn", LatestEvent: EventFailed, NumberOfRuns: 0},
-	}, 3, false); err == nil {
+	// way EventNone-with-runs is
+	if _, _, _, _, err := foldPhaseEvidence(testEvidence{TestName: "gpu-burn", LatestEvent: EventFailed, NumberOfRuns: 0}); err == nil {
 		t.Error("a blocking event with no counted runs accepted instead of failing closed")
 	}
 }

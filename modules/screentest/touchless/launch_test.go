@@ -29,20 +29,21 @@ func launchMembers() []NodeRef {
 	}
 }
 
-// reads with one required test and one advisory test; per-node statuses
-// supplied by the caller
-func launchReads(required, advisory map[string]nodeTestStatus) []testRead {
-	return []testRead{
-		{Test: suite{SuiteName: "mnst", ScriptName: "st", WorkflowName: "mnst"}, Statuses: required},
-		{Test: suite{SuiteName: "mnst", ScriptName: "st", WorkflowName: "mnst_advisory", AdvisoryOnFailure: true}, Statuses: advisory},
-	}
+// a read of the phase's required test; per-node statuses supplied by the caller
+func launchRead(statuses map[string]nodeTestStatus) testRead {
+	return testRead{Test: suite{ScriptName: "st", WorkflowName: "mnst"}, Statuses: statuses}
 }
 
-// mustSnapshots folds reads into the snapshots planPhaseLaunches takes,
+// a read of an advisory test; per-node statuses supplied by the caller
+func advisoryLaunchRead(statuses map[string]nodeTestStatus) testRead {
+	return testRead{Test: suite{ScriptName: "st", WorkflowName: "mnst_advisory", AdvisoryOnFailure: true}, Statuses: statuses}
+}
+
+// mustSnapshots folds a read into the snapshots planPhaseLaunches takes,
 // the same fold production runs before every call to it
-func mustSnapshots(t *testing.T, phase phaseSpec, members []NodeRef, reads []testRead) []nodePhaseSnapshot {
+func mustSnapshots(t *testing.T, phase phaseSpec, members []NodeRef, read testRead) []nodePhaseSnapshot {
 	t.Helper()
-	snapshots, err := planPhaseEvidence(phase, members, reads, nil, failureRoute{}, nil)
+	snapshots, err := planPhaseEvidence(phase, members, read, nil, failureRoute{}, nil)
 	if err != nil {
 		t.Fatalf("planPhaseEvidence: %v", err)
 	}
@@ -61,10 +62,10 @@ func launchesIn(actions []PlannedAction) []PlannedAction {
 
 // composedLaunchPlan recombines the planner's split return for assertions
 // that read one whole plan
-func composedLaunchPlan(t *testing.T, phase phaseSpec, group string, members []NodeRef, reads []testRead, quorum int) []PlannedAction {
+func composedLaunchPlan(t *testing.T, phase phaseSpec, group string, members []NodeRef, read testRead, quorum int) []PlannedAction {
 	t.Helper()
 	_, routed := phase.OnFailEdges[string(groupingUnitNode)]
-	observations, launches, err := planPhaseLaunches(phase, group, mustSnapshots(t, phase, members, reads), reads, quorum, evidenceVerdicts(t, phase, failureRoute{routed: routed}, mustSnapshots(t, phase, members, reads), nil), true)
+	observations, launches, err := planPhaseLaunches(phase, group, mustSnapshots(t, phase, members, read), read, quorum, evidenceVerdicts(t, phase, failureRoute{routed: routed}, mustSnapshots(t, phase, members, read), nil), true)
 	if err != nil {
 		t.Fatalf("planPhaseLaunches: %v", err)
 	}
@@ -100,18 +101,15 @@ func TestPlanPhaseLaunchesRelaunchesTheWholeCohort(t *testing.T) {
 	}
 	// n1 failed with attempts left; n2 already passed — the passed peer
 	// rejoins, because a multi-node test certifies the set
-	reads := launchReads(map[string]nodeTestStatus{
+	read := launchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventFailed, NumberOfRuns: 1},
 		"d2": {LatestEvent: EventPassed, NumberOfRuns: 1},
-	}, map[string]nodeTestStatus{
-		"d1": {LatestEvent: EventPassed, NumberOfRuns: 1},
-		"d2": {LatestEvent: EventPassed, NumberOfRuns: 1},
 	})
-	reads[0].Test.Invocations = wantInvocations
-	actions := composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), reads, 2)
+	read.Test.Invocations = wantInvocations
+	actions := composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), read, 2)
 	launches := launchesIn(actions)
 	if len(launches) != 1 {
-		t.Fatalf("launches = %+v, want the required test only: the advisory test already ran", launches)
+		t.Fatalf("launches = %+v, want one launch of the phase's test", launches)
 	}
 	launch := launches[0]
 	if len(launch.Nodes) != 2 || launch.TestWorkflowName != "mnst" {
@@ -128,15 +126,15 @@ func TestPlanPhaseLaunchesRelaunchesTheWholeCohort(t *testing.T) {
 func TestDispatchSuiteIdentitySurvivesBothLaunchPlanners(t *testing.T) {
 	for _, dispatch := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dispatch=%t", dispatch), func(t *testing.T) {
-			test := suite{SuiteName: "smoke", ScriptName: "dispatch.star", WorkflowName: "dispatch", Tags: []string{"diagnostic"}}
+			test := suite{ScriptName: "dispatch.star", WorkflowName: "dispatch", Tags: []string{"diagnostic"}}
 			if dispatch {
 				test.Invocations = []specInvocation{{}}
 			}
 			phase := launchPhase()
-			reads := []testRead{{Test: test}}
-			launches := launchesIn(composedLaunchPlan(t, phase, "dom1", launchMembers(), reads, 2))
-			batch, err := planDispatch(phase, []suite{test}, []string{"dom1"}, []string{"dom1"}, map[string]*dueLaunches{
-				"dom1": {cohort: launchMembers(), testNames: map[string]bool{test.name(): true}},
+			phase.Suite = test
+			launches := launchesIn(composedLaunchPlan(t, phase, "dom1", launchMembers(), testRead{Test: test}, 2))
+			batch, err := planDispatch(phase, []string{"dom1"}, []string{"dom1"}, map[string]*dueLaunches{
+				"dom1": {cohort: launchMembers()},
 			}, 0)
 			if err != nil {
 				t.Fatalf("planDispatch: %v", err)
@@ -146,8 +144,8 @@ func TestDispatchSuiteIdentitySurvivesBothLaunchPlanners(t *testing.T) {
 					t.Fatalf("%s actions = %+v, want one launch", name, planned)
 				}
 				action := planned[0]
-				if !slices.Equal(action.RunTags, []string{"mnst", "dom1", "diagnostic"}) || action.SuiteName != test.SuiteName || !reflect.DeepEqual(action.Invocations, test.Invocations) {
-					t.Errorf("%s action = %+v, want suite and invocations preserved without extra tags", name, action)
+				if !slices.Equal(action.RunTags, []string{"mnst", "dom1", "diagnostic"}) || action.Phase != phase.Name || !reflect.DeepEqual(action.Invocations, test.Invocations) {
+					t.Errorf("%s action = %+v, want phase and invocations preserved without extra tags", name, action)
 				}
 			}
 			if !slices.Equal(test.Tags, []string{"diagnostic"}) {
@@ -157,26 +155,10 @@ func TestDispatchSuiteIdentitySurvivesBothLaunchPlanners(t *testing.T) {
 	}
 }
 
-func TestPlanPhaseLaunchesPassedMembersDoNotStayForAnAdvisoryTest(t *testing.T) {
-	// required passed everywhere with the advisory test unrun: the members
-	// graduate — an unrun advisory test never gates, and never holds a
-	// cohort back to run it
-	reads := launchReads(map[string]nodeTestStatus{
-		"d1": {LatestEvent: EventPassed, NumberOfRuns: 1},
-		"d2": {LatestEvent: EventPassed, NumberOfRuns: 1},
-	}, nil)
-	actions := composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), reads, 2)
-	if len(actions) != 0 {
-		t.Errorf("actions = %+v, want none: graduation does not wait on advisory tests", actions)
-	}
-}
-
 func TestPlanPhaseLaunchesAdvisoryOnlyPhaseRunsItsAdvisoryTest(t *testing.T) {
 	phase := launchPhase()
-	reads := []testRead{
-		{Test: suite{SuiteName: "beta", ScriptName: "st", WorkflowName: "beta_advisory", AdvisoryOnFailure: true}},
-	}
-	actions := composedLaunchPlan(t, phase, "dom1", launchMembers(), reads, 2)
+	read := testRead{Test: suite{ScriptName: "st", WorkflowName: "beta_advisory", AdvisoryOnFailure: true}}
+	actions := composedLaunchPlan(t, phase, "dom1", launchMembers(), read, 2)
 	launches := launchesIn(actions)
 	if len(launches) != 1 || launches[0].TestWorkflowName != "beta_advisory" {
 		t.Errorf("launches = %+v, want the unrun advisory test: an advisory-only phase advances on completion, never vacuously", launches)
@@ -185,27 +167,22 @@ func TestPlanPhaseLaunchesAdvisoryOnlyPhaseRunsItsAdvisoryTest(t *testing.T) {
 
 func TestPlanPhaseLaunchesAdvisoryTestNeverRelaunches(t *testing.T) {
 	// an advisory test with any recorded outcome is settled — advisory tests run once
-	reads := launchReads(map[string]nodeTestStatus{
-		"d1": {LatestEvent: EventFailed, NumberOfRuns: 1},
-		"d2": {LatestEvent: EventPassed, NumberOfRuns: 1},
-	}, map[string]nodeTestStatus{
+	read := advisoryLaunchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventFailed, NumberOfRuns: 1},
 		"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
 	})
-	actions := composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), reads, 2)
-	for _, launch := range launchesIn(actions) {
-		if launch.TestWorkflowName == "mnst_advisory" {
-			t.Errorf("the failed advisory test relaunched: %+v", launch)
-		}
+	actions := composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), read, 2)
+	if launches := launchesIn(actions); len(launches) != 0 {
+		t.Errorf("the failed advisory test relaunched: %+v", launches)
 	}
 }
 
 func TestPlanPhaseLaunchesParksCanceledAndThinsTheCohort(t *testing.T) {
-	reads := launchReads(map[string]nodeTestStatus{
+	read := launchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventCanceled, NumberOfRuns: 1},
 		"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
-	}, nil)
-	actions := composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), reads, 2)
+	})
+	actions := composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), read, 2)
 	park := recordWith(actions, pipeline.NodeTransitionPhaseCanceled)
 	if park == nil || len(park.Nodes) != 1 || park.Nodes[0].Hostname != "n1" {
 		t.Fatalf("actions = %+v, want n1's park recorded", actions)
@@ -222,11 +199,11 @@ func TestPlanPhaseLaunchesParksCanceledAndThinsTheCohort(t *testing.T) {
 }
 
 func TestPlanPhaseLaunchesWaitsOnRunningMembers(t *testing.T) {
-	reads := launchReads(map[string]nodeTestStatus{
+	read := launchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventRunning, NumberOfRuns: 1},
 		"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
-	}, nil)
-	actions := composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), reads, 2)
+	})
+	actions := composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), read, 2)
 	if launches := launchesIn(actions); len(launches) != 0 {
 		t.Errorf("launches = %+v, want none: the group is mid-test", launches)
 	}
@@ -240,11 +217,11 @@ func TestPlanPhaseLaunchesWaitsOnRunningMembers(t *testing.T) {
 func TestPlanPhaseLaunchesFloorUnderAvailableMode(t *testing.T) {
 	phase := launchPhase()
 	phase.LaunchMode = pipeline.LaunchModeAvailable
-	reads := launchReads(nil, nil)
-	actions := composedLaunchPlan(t, phase, "dom1", launchMembers(), reads, 2)
+	read := launchRead(nil)
+	actions := composedLaunchPlan(t, phase, "dom1", launchMembers(), read, 2)
 	launches := launchesIn(actions)
-	if len(launches) != 2 {
-		t.Fatalf("launches = %+v, want both never-run tests dispatched", launches)
+	if len(launches) != 1 {
+		t.Fatalf("launches = %+v, want the never-run test dispatched", launches)
 	}
 	for _, launch := range launches {
 		if launch.MinLaunchable != 1 {
@@ -254,7 +231,7 @@ func TestPlanPhaseLaunchesFloorUnderAvailableMode(t *testing.T) {
 }
 
 func TestPlanLaunchReceipts(t *testing.T) {
-	action := newLaunchAction("MNST", groupingUnitNode, launchMembers(), "st", "mnst", "mnst", "dom1", 2, 0, nil, nil, nil)
+	action := newLaunchAction("MNST", groupingUnitNode, launchMembers(), "st", "mnst", "dom1", 2, 0, nil, nil, nil)
 
 	started, err := planLaunchReceipts([]launchReport{{
 		Action:  action,
@@ -321,11 +298,11 @@ func TestPlanPhaseLaunchesStatesLaunchReasons(t *testing.T) {
 		{Hostname: "n2", DatacenterNodeID: "d2", Domain: "dom1"},
 		{Hostname: "n3", DatacenterNodeID: "d3", Domain: "dom1"},
 	}
-	reads := launchReads(map[string]nodeTestStatus{
+	read := launchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventFailed, NumberOfRuns: 1, RunsByEvent: map[history.EventType]int{EventFailed: 1}},
 		"d2": {LatestEvent: EventPassed, NumberOfRuns: 1},
-	}, map[string]nodeTestStatus{})
-	actions := composedLaunchPlan(t, launchPhase(), "dom1", members, reads, 2)
+	})
+	actions := composedLaunchPlan(t, launchPhase(), "dom1", members, read, 2)
 	launches := launchesIn(actions)
 	if len(launches) == 0 {
 		t.Fatal("no launches planned for a cohort with due work")
@@ -349,7 +326,7 @@ func TestPlanPhaseLaunchesSummarizesLargeDueSets(t *testing.T) {
 	}
 	members = append(members, NodeRef{Hostname: "n5", DatacenterNodeID: "d-n5", Domain: "dom1"})
 	required["d-n5"] = nodeTestStatus{LatestEvent: EventPassed, NumberOfRuns: 1}
-	actions := composedLaunchPlan(t, launchPhase(), "dom1", members, launchReads(required, map[string]nodeTestStatus{}), 2)
+	actions := composedLaunchPlan(t, launchPhase(), "dom1", members, launchRead(required), 2)
 	launches := launchesIn(actions)
 	if len(launches) == 0 {
 		t.Fatal("no launches planned for a cohort with due work")
@@ -367,7 +344,7 @@ func TestPlanLaunchReceiptsSplitByLaunchReason(t *testing.T) {
 		{Hostname: "n2", DatacenterNodeID: "d2", Domain: "dom1"},
 		{Hostname: "n3", DatacenterNodeID: "d3", Domain: "dom1"},
 	}
-	action := newLaunchAction("MNST", groupingUnitNode, members, "st", "mnst", "mnst", "dom1", 2, 0, map[string]string{
+	action := newLaunchAction("MNST", groupingUnitNode, members, "st", "mnst", "dom1", 2, 0, map[string]string{
 		"n1": "attempt 2 of 3",
 		"n2": "accompanying the group's rerun for n1, n3",
 	}, nil, nil)
@@ -388,9 +365,9 @@ func TestPlanLaunchReceiptsSplitByLaunchReason(t *testing.T) {
 		}
 	}
 	want := map[string][]string{
-		"started mnst":                 {"n3"},
-		"started mnst; attempt 2 of 3": {"n1"},
-		"started mnst; accompanying the group's rerun for n1, n3": {"n2"},
+		"started MNST":                 {"n3"},
+		"started MNST; attempt 2 of 3": {"n1"},
+		"started MNST; accompanying the group's rerun for n1, n3": {"n2"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("receipts by reason = %+v, want %+v", got, want)
@@ -409,14 +386,14 @@ func TestLaunchAndDispositionSwitchesAgree(t *testing.T) {
 			if verdictAtZero {
 				continue
 			}
-			reads := launchReads(map[string]nodeTestStatus{
+			read := launchRead(map[string]nodeTestStatus{
 				"d1": {LatestEvent: event, NumberOfRuns: runs},
 				"d2": {LatestEvent: event, NumberOfRuns: runs},
-			}, nil)
+			})
 			if event == EventNone {
-				reads = launchReads(nil, nil)
+				read = launchRead(nil)
 			}
-			if _, _, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 2, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), nil), true); err != nil {
+			if _, _, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), read), read, 2, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), read), nil), true); err != nil {
 				t.Errorf("event %q (runs=%d): the launch planner refused a legal snapshot: %v", event, runs, err)
 			}
 		}
@@ -424,7 +401,7 @@ func TestLaunchAndDispositionSwitchesAgree(t *testing.T) {
 }
 
 func TestPlanLaunchReceiptsRefusesUnreadableOutcomes(t *testing.T) {
-	action := newLaunchAction("MNST", groupingUnitNode, launchMembers(), "st", "mnst", "mnst", "dom1", 2, 0, nil, nil, nil)
+	action := newLaunchAction("MNST", groupingUnitNode, launchMembers(), "st", "mnst", "dom1", 2, 0, nil, nil, nil)
 	if _, err := planLaunchReceipts([]launchReport{{Action: action, Outcome: LaunchOutcome{}}}); err == nil {
 		t.Error("an outcome with neither refusal nor launches was receipted")
 	}
@@ -437,14 +414,11 @@ func TestPlanLaunchReceiptsRefusesUnreadableOutcomes(t *testing.T) {
 // back as UNKNOWN with counted runs, and retries like any blocking evidence
 // — no park, no condition
 func TestPlanPhaseLaunchesHardCanceledRunTravelsTheBlockingPath(t *testing.T) {
-	reads := launchReads(map[string]nodeTestStatus{
+	read := launchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventUnknown, NumberOfRuns: 1},
 		"d2": {LatestEvent: EventPassed, NumberOfRuns: 1},
-	}, map[string]nodeTestStatus{
-		"d1": {LatestEvent: EventPassed, NumberOfRuns: 1},
-		"d2": {LatestEvent: EventPassed, NumberOfRuns: 1},
 	})
-	actions := composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), reads, 2)
+	actions := composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), read, 2)
 	if park := recordWith(actions, pipeline.NodeTransitionPhaseCanceled); park != nil {
 		t.Errorf("park = %+v, want none: UNKNOWN is retryable evidence, not a recorded cancel", park)
 	}
@@ -455,14 +429,11 @@ func TestPlanPhaseLaunchesHardCanceledRunTravelsTheBlockingPath(t *testing.T) {
 }
 
 func TestPlanPhaseLaunchesWritesUnderCapFailures(t *testing.T) {
-	reads := launchReads(map[string]nodeTestStatus{
+	read := launchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventFailed, NumberOfRuns: 1},
 		"d2": {LatestEvent: EventPassed, NumberOfRuns: 1},
-	}, map[string]nodeTestStatus{
-		"d1": {LatestEvent: EventPassed, NumberOfRuns: 1},
-		"d2": {LatestEvent: EventPassed, NumberOfRuns: 1},
 	})
-	actions := composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), reads, 2)
+	actions := composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), read, 2)
 	record := recordWith(actions, pipeline.NodeTransitionPhaseFailed)
 	if record == nil || len(record.Nodes) != 1 || record.Nodes[0].Hostname != "n1" {
 		t.Fatalf("actions = %+v, want n1's under-cap failure written as observed", actions)
@@ -472,11 +443,11 @@ func TestPlanPhaseLaunchesWritesUnderCapFailures(t *testing.T) {
 		t.Errorf("reason = %q, want the single-sourced failure reason", record.Reason)
 	}
 	// an UNKNOWN under cap writes nothing: incomplete evidence is not a failure
-	reads = launchReads(map[string]nodeTestStatus{
+	read = launchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventUnknown, NumberOfRuns: 1},
 		"d2": {LatestEvent: EventPassed, NumberOfRuns: 1},
-	}, nil)
-	actions = composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), reads, 2)
+	})
+	actions = composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), read, 2)
 	if record := recordWith(actions, pipeline.NodeTransitionPhaseFailed); record != nil {
 		t.Errorf("record = %+v, want none for incomplete evidence", record)
 	}
@@ -606,11 +577,11 @@ func TestPlanLaunchSetsCombinesMoreThanTwo(t *testing.T) {
 // relaunch around it
 func TestPlanPhaseLaunchesUnroutedExhaustionHoldsTheGroup(t *testing.T) {
 	// quorum 1 would let n2's due retry launch; the hold is what stops it
-	reads := launchReads(map[string]nodeTestStatus{
+	read := launchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventFailed, NumberOfRuns: 3},
 		"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
-	}, nil)
-	actions := composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), reads, 1)
+	})
+	actions := composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), read, 1)
 	if launches := launchesIn(actions); len(launches) != 0 {
 		t.Errorf("launches = %+v, want none while the group holds", launches)
 	}
@@ -624,14 +595,11 @@ func TestPlanPhaseLaunchesUnroutedExhaustionHoldsTheGroup(t *testing.T) {
 // settled passes beside the parked member do not lift its hold: a pass
 // defers rather than graduate past unreviewed evidence
 func TestPlanPhaseLaunchesUnroutedExhaustionHoldsSettledPeers(t *testing.T) {
-	reads := launchReads(map[string]nodeTestStatus{
+	read := launchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventFailed, NumberOfRuns: 3},
 		"d2": {LatestEvent: EventPassed, NumberOfRuns: 1},
-	}, map[string]nodeTestStatus{
-		"d1": {LatestEvent: EventPassed, NumberOfRuns: 1},
-		"d2": {LatestEvent: EventPassed, NumberOfRuns: 1},
 	})
-	if launches := launchesIn(composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), reads, 1)); len(launches) != 0 {
+	if launches := launchesIn(composedLaunchPlan(t, launchPhase(), "dom1", launchMembers(), read, 1)); len(launches) != 0 {
 		t.Fatalf("launches = %+v, want the cohort still held for review", launches)
 	}
 }
@@ -641,14 +609,11 @@ func TestPlanPhaseLaunchesUnroutedExhaustionHoldsSettledPeers(t *testing.T) {
 func TestPlanPhaseLaunchesRoutedExhaustionHoldsTheRemainder(t *testing.T) {
 	phase := launchPhase()
 	phase.OnFailEdges = map[string]onFailEdge{string(groupingUnitNode): {ToRole: "breakfix", OnReturn: returnCredit}}
-	reads := launchReads(map[string]nodeTestStatus{
+	read := launchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventFailed, NumberOfRuns: 3},
 		"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
-	}, map[string]nodeTestStatus{
-		"d1": {LatestEvent: EventPassed, NumberOfRuns: 1},
-		"d2": {LatestEvent: EventPassed, NumberOfRuns: 1},
 	})
-	actions := composedLaunchPlan(t, phase, "dom1", launchMembers(), reads, 1)
+	actions := composedLaunchPlan(t, phase, "dom1", launchMembers(), read, 1)
 	if launches := launchesIn(actions); len(launches) != 0 {
 		t.Errorf("launches = %+v, want the remainder waiting on the routed member", launches)
 	}
@@ -659,10 +624,10 @@ func TestPlanPhaseLaunchesRoutedExhaustionHoldsTheRemainder(t *testing.T) {
 func TestPlanPhaseLaunchesMeetsEveryDisposition(t *testing.T) {
 	for _, class := range allDispositions {
 		snapshot := snapshotFor(class)
-		reads := launchReads(map[string]nodeTestStatus{
+		read := launchRead(map[string]nodeTestStatus{
 			snapshot.DatacenterNodeID: {LatestEvent: snapshot.LatestEvent, NumberOfRuns: snapshot.NumberOfRuns},
-		}, nil)
-		if _, _, err := planPhaseLaunches(launchPhase(), "dom1", []nodePhaseSnapshot{snapshot}, reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, []nodePhaseSnapshot{snapshot}, nil), true); err != nil {
+		})
+		if _, _, err := planPhaseLaunches(launchPhase(), "dom1", []nodePhaseSnapshot{snapshot}, read, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, []nodePhaseSnapshot{snapshot}, nil), true); err != nil {
 			t.Errorf("class %s: the launch planner refused it: %v", class, err)
 		}
 	}
@@ -683,12 +648,12 @@ func TestGroupOwesResolutionMeetsEveryDisposition(t *testing.T) {
 // a superseded exhaustion neither holds the group nor rejoins the cohort: the
 // due member still launches (alone), and no unrouted-exhaustion hold stands
 func TestPlanPhaseLaunchesSkipsSupersededExhaustion(t *testing.T) {
-	reads := launchReads(map[string]nodeTestStatus{
+	read := launchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventFailed, NumberOfRuns: 3},
 		"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
-	}, nil)
+	})
 	superseded := map[string]bool{"n1": true}
-	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), superseded), true)
+	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), read), read, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), read), superseded), true)
 	if err != nil {
 		t.Fatalf("planPhaseLaunches: %v", err)
 	}
@@ -706,12 +671,12 @@ func TestPlanPhaseLaunchesSkipsSupersededExhaustion(t *testing.T) {
 // a superseded canceled member gets no park record and no review: the walk
 // already carried it past this phase, same as a superseded exhaustion
 func TestPlanPhaseLaunchesSkipsSupersededCanceled(t *testing.T) {
-	reads := launchReads(map[string]nodeTestStatus{
+	read := launchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventCanceled, NumberOfRuns: 1},
 		"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
-	}, nil)
+	})
 	superseded := map[string]bool{"n1": true}
-	observations, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), superseded), true)
+	observations, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), read), read, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), read), superseded), true)
 	if err != nil {
 		t.Fatalf("planPhaseLaunches: %v", err)
 	}
@@ -733,12 +698,12 @@ func TestPlanPhaseLaunchesSkipsSupersededCanceled(t *testing.T) {
 // record was already written when it settled, so a later phase's evidence
 // gives this phase nothing new to record
 func TestPlanPhaseLaunchesSkipsASupersededPass(t *testing.T) {
-	reads := launchReads(map[string]nodeTestStatus{
+	read := launchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventPassed, NumberOfRuns: 1},
 		"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
-	}, nil)
+	})
 	superseded := map[string]bool{"n1": true}
-	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), superseded), true)
+	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), read), read, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), read), superseded), true)
 	if err != nil {
 		t.Fatalf("planPhaseLaunches: %v", err)
 	}
@@ -756,11 +721,11 @@ func TestPlanPhaseLaunchesSkipsASupersededPass(t *testing.T) {
 // without supersession the same shape holds the whole group — the contrast
 // that pins the map as the only thing that changed the verdict
 func TestPlanPhaseLaunchesUnsupersededExhaustionStillHolds(t *testing.T) {
-	reads := launchReads(map[string]nodeTestStatus{
+	read := launchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventFailed, NumberOfRuns: 3},
 		"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
-	}, nil)
-	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), nil), true)
+	})
+	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), read), read, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), read), nil), true)
 	if err != nil {
 		t.Fatalf("planPhaseLaunches: %v", err)
 	}
@@ -775,11 +740,11 @@ func TestPlanPhaseLaunchesUnsupersededExhaustionStillHolds(t *testing.T) {
 // it would double-launch the member this same tick
 func TestPlanPhaseLaunchesSkipsMembersTheWalkSaysAreSuperseded(t *testing.T) {
 	t.Run("first launch", func(t *testing.T) {
-		reads := launchReads(map[string]nodeTestStatus{
+		read := launchRead(map[string]nodeTestStatus{
 			"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
-		}, nil) // n1 carries no evidence at all: FIRST_LAUNCH
+		}) // n1 carries no evidence at all: FIRST_LAUNCH
 		superseded := map[string]bool{"n1": true}
-		_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), superseded), true)
+		_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), read), read, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), read), superseded), true)
 		if err != nil {
 			t.Fatalf("planPhaseLaunches: %v", err)
 		}
@@ -794,12 +759,12 @@ func TestPlanPhaseLaunchesSkipsMembersTheWalkSaysAreSuperseded(t *testing.T) {
 		}
 	})
 	t.Run("relaunch", func(t *testing.T) {
-		reads := launchReads(map[string]nodeTestStatus{
+		read := launchRead(map[string]nodeTestStatus{
 			"d1": {LatestEvent: EventFailed, NumberOfRuns: 1},
 			"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
-		}, nil)
+		})
 		superseded := map[string]bool{"n1": true}
-		_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), superseded), true)
+		_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), read), read, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), read), superseded), true)
 		if err != nil {
 			t.Fatalf("planPhaseLaunches: %v", err)
 		}
@@ -820,16 +785,16 @@ func TestPlanPhaseLaunchesSkipsMembersTheWalkSaysAreSuperseded(t *testing.T) {
 // the gate's and the planner's counts disagreeing, starving the launch below
 // quorum and silently withholding the retry the group still owes
 func TestPlanPhaseLaunchesCreditedMemberAccompaniesTheRetry(t *testing.T) {
-	reads := launchReads(map[string]nodeTestStatus{
+	read := launchRead(map[string]nodeTestStatus{
 		"d1": {LatestEvent: EventFailed, NumberOfRuns: 1},
 		"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
-	}, nil)
+	})
 	remediation := map[string]remediationEvents{"n1": {ExitedAt: time.Unix(1, 0)}}
-	snapshots, err := planPhaseEvidence(launchPhase(), launchMembers(), reads, remediation, creditRoute(), nil)
+	snapshots, err := planPhaseEvidence(launchPhase(), launchMembers(), read, remediation, creditRoute(), nil)
 	if err != nil {
 		t.Fatalf("planPhaseEvidence: %v", err)
 	}
-	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", snapshots, reads, 2, evidenceVerdicts(t, launchPhase(), failureRoute{}, snapshots, nil), true)
+	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", snapshots, read, 2, evidenceVerdicts(t, launchPhase(), failureRoute{}, snapshots, nil), true)
 	if err != nil {
 		t.Fatalf("planPhaseLaunches: %v", err)
 	}
@@ -907,11 +872,11 @@ func TestNewLaunchActionTagsRacksOnlyBelowTheDomain(t *testing.T) {
 	for rack := 1; rack <= 16; rack++ {
 		nodes = append(nodes, NodeRef{Hostname: fmt.Sprintf("n%02d", rack), DatacenterNodeID: fmt.Sprintf("d%02d", rack), Domain: "dom1", Rack: fmt.Sprintf("dom1-R%02d", rack)})
 	}
-	domainWide := newLaunchAction("FAST_IN_DOMAIN", groupingUnitDomain, nodes, "st", "fid", "fid", "dom1", 1, 0, nil, nil, nil)
+	domainWide := newLaunchAction("FAST_IN_DOMAIN", groupingUnitDomain, nodes, "st", "fid", "dom1", 1, 0, nil, nil, nil)
 	if !slices.Equal(domainWide.RunTags, []string{"fast_in_domain", "dom1"}) {
 		t.Errorf("domain launch tags = %v, want the phase and the domain only", domainWide.RunTags)
 	}
-	perRack := newLaunchAction("FAST_IN_RACK", groupingUnitRack, nodes[:1], "st", "fir", "fir", "dom1-R01", 1, 0, nil, nil, nil)
+	perRack := newLaunchAction("FAST_IN_RACK", groupingUnitRack, nodes[:1], "st", "fir", "dom1-R01", 1, 0, nil, nil, nil)
 	if !slices.Equal(perRack.RunTags, []string{"fast_in_rack", "dom1", "dom1-R01"}) {
 		t.Errorf("rack launch tags = %v, want the phase, the domain and the rack", perRack.RunTags)
 	}
@@ -931,12 +896,12 @@ func TestPlanPhaseLaunchesHoldsOnRetestMembers(t *testing.T) {
 	for name, verdict := range cases {
 		t.Run(name, func(t *testing.T) {
 			snapshots := []nodePhaseSnapshot{held, due}
-			reads := launchReads(map[string]nodeTestStatus{"d1": {LatestEvent: EventFailed, NumberOfRuns: 2}}, nil)
+			read := launchRead(map[string]nodeTestStatus{"d1": {LatestEvent: EventFailed, NumberOfRuns: 2}})
 			verdicts := map[string]memberVerdict{
 				"n1": verdict,
 				"n2": {State: stateDue, Owed: phase.Name},
 			}
-			_, launches, err := planPhaseLaunches(phase, "dom1", snapshots, reads, 1, verdicts, true)
+			_, launches, err := planPhaseLaunches(phase, "dom1", snapshots, read, 1, verdicts, true)
 			if err != nil || len(launches) != 0 {
 				t.Errorf("launches = %+v, %v, want the cohort held", launches, err)
 			}
@@ -976,12 +941,12 @@ func TestPlanRetestResetEmitsOneActionPerUnit(t *testing.T) {
 		Discovered: true, Live: &NodeClassification{Launchability: Launchable}, Evidence: dispositionRetestPending,
 	}
 	_, phase, members := retestUnitFixture(t, inRole)
-	phase.Suites = []suite{{ScriptName: "st", WorkflowName: "a"}}
+	phase.Suite = suite{ScriptName: "st", WorkflowName: "a"}
 	actions, err := planRetestReset(phase, members, 0)
 	if err != nil {
 		t.Fatalf("planRetestReset: %v", err)
 	}
-	if len(actions) != 1 || len(actions[0].ResetTests) != 1 || len(actions[0].Nodes) != 2 || actions[0].Unit != phase.GroupingUnit {
+	if len(actions) != 1 || actions[0].ResetTest.WorkflowName != "a" || len(actions[0].Nodes) != 2 || actions[0].Unit != phase.GroupingUnit {
 		t.Errorf("actions = %+v, want one reset over both members carrying the phase's test", actions)
 	}
 }

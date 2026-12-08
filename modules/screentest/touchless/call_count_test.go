@@ -265,8 +265,8 @@ func TestPhaseWithSeveralGroupsEvidenceReadsEqualTestCount(t *testing.T) {
 		return nil
 	})
 
-	if len(cluster.statusReads) != len(phase.Suites) {
-		t.Errorf("evidence reads = %d, want exactly %d (one per test, three groups notwithstanding)", len(cluster.statusReads), len(phase.Suites))
+	if len(cluster.statusReads) != 1 {
+		t.Errorf("evidence reads = %d, want exactly 1 (one per phase, three groups notwithstanding)", len(cluster.statusReads))
 	}
 }
 
@@ -455,7 +455,7 @@ func TestEffectMakesTheNextPhaseReadFresh(t *testing.T) {
 	for name, action := range map[string]PlannedAction{
 		"move":   newMoveAction("SNST", node, "breakfix", "failed SNST"),
 		"resume": newResumeAction("SNST", node, "resumed"),
-		"launch": newLaunchAction("SNST", groupingUnitNode, node, "st", "snst", "snst", "g", 1, 0, nil, nil, nil),
+		"launch": newLaunchAction("SNST", groupingUnitNode, node, "st", "snst", "g", 1, 0, nil, nil, nil),
 	} {
 		action := action
 		t.Run(name, func(t *testing.T) {

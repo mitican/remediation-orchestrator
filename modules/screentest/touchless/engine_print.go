@@ -222,11 +222,7 @@ func phaseLines(tick *TickContext, phase phaseSpec, discovered *DiscoverResult, 
 			launched = append(launched, fmt.Sprintf("  %s %s on %s: %d node(s)", launches, action.TestWorkflowName, action.Group, len(action.Nodes)))
 		case ActionResetPhaseTest:
 			// the reset is why the unit's earlier passes stop counting
-			names := make([]string, 0, len(action.ResetTests))
-			for _, test := range action.ResetTests {
-				names = append(names, test.WorkflowName)
-			}
-			resets = append(resets, resetLine(resetVerb, names, action))
+			resets = append(resets, resetLine(resetVerb, action))
 		}
 	}
 
@@ -325,12 +321,12 @@ func phaseLines(tick *TickContext, phase phaseSpec, discovered *DiscoverResult, 
 
 // a unit has no name only when its nodes' topology labels are missing or
 // disagree, so the line says so rather than guess one
-func resetLine(verb string, tests []string, action PlannedAction) string {
+func resetLine(verb string, action PlannedAction) string {
 	label, ok := resetUnitLabel(action)
 	if !ok {
 		label = "an unnamed " + string(action.Unit)
 	}
-	return fmt.Sprintf("  %s %s for %s: %d node(s), earlier results cleared", verb, strings.Join(tests, ", "), label, len(action.Nodes))
+	return fmt.Sprintf("  %s %s for %s: %d node(s), earlier results cleared", verb, action.ResetTest.WorkflowName, label, len(action.Nodes))
 }
 
 // resetUnitLabel names the unit a reset reruns, so an operator reads which

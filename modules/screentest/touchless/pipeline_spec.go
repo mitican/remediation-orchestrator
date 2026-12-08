@@ -142,18 +142,13 @@ func (s *pipelineSpec) phaseAdvancesTo(from, to pipeline.PhaseType) bool {
 	return false
 }
 
-// resolveSuites collects each phase's suites in declaration order —
-// the order evidence reads and launches happen in — once at load, since
+// resolveSuites resolves each phase's suite once at load, since
 // validateSuiteCoverage has already refused any suite a phase names but the
 // spec does not declare
-func resolveSuites(phases []phaseSpec, phaseSuiteNames [][]string, suitesByName map[string]suite) []phaseSpec {
+func resolveSuites(phases []phaseSpec, phaseSuiteNames []string, suitesByName map[string]suite) []phaseSpec {
 	resolved := make([]phaseSpec, 0, len(phases))
 	for i, phase := range phases {
-		suites := make([]suite, 0, len(phaseSuiteNames[i]))
-		for _, suiteName := range phaseSuiteNames[i] {
-			suites = append(suites, suitesByName[suiteName])
-		}
-		phase.Suites = suites
+		phase.Suite = suitesByName[phaseSuiteNames[i]]
 		resolved = append(resolved, phase)
 	}
 	return resolved

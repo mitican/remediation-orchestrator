@@ -111,7 +111,7 @@ func TestRetestReturneeResetsTheWholeUnit(t *testing.T) {
 	if len(cluster.resetCalls) != 1 || !slices.Equal(hostnamesOf(cluster.resetCalls[0].Nodes), []string{"n1", "n2", "n3", "n4"}) {
 		t.Fatalf("resets = %+v, want one SNST test reset over n1..n4", cluster.resetCalls)
 	}
-	if got := cluster.resetCalls[0]; got.Phase != pipeline.PhaseSNST || len(got.Tests) != 1 || got.Tests[0].name() != "st/snst" {
+	if got := cluster.resetCalls[0]; got.Phase != pipeline.PhaseSNST || got.Test.name(got.Phase) != "st/snst" {
 		t.Errorf("reset = %+v, want the SNST test named", got)
 	}
 	if len(cluster.moved) != 0 || len(round.outcome.RoutedOut) != 0 {

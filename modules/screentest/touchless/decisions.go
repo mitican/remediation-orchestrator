@@ -203,7 +203,7 @@ type nodePhaseSnapshot struct {
 	Disposition disposition
 }
 
-// testEvidence is one test's recorded state within a phase's suite.
+// testEvidence is one node's recorded state for its phase's test.
 // AdvisoryOnFailure mirrors the spec's can_advance_on_failure
 type testEvidence struct {
 	TestName          string
@@ -216,155 +216,76 @@ type testEvidence struct {
 	ReturnPolicy returnPolicy
 }
 
-// foldPhaseEvidence collapses a phase's per-test evidence into one verdict.
-// Runs fold as the max so the phase exhausts when any required test does, the
-// breakdown from that same test; credit needs every required blocking test
-// credited, one required test's retest_phase stands for the phase, and
-// routed says an exhaustion leaves through a failure route
+// foldPhaseEvidence collapses a node's evidence for its phase's test into
+// the phase verdict. A credited blocking test settles as credit, and a
+// required test's retest_phase stands for the phase
 //
-//workflowcheck:ignore the map ranges only fold a max per key; no order is observable
-func foldPhaseEvidence(evidence []testEvidence, maxTestRuns int, routed bool) (history.EventType, int, map[history.EventType]int, returnPolicy, error) {
-	if len(evidence) == 0 {
-		return "", 0, nil, "", fmt.Errorf("no test evidence to fold; a phase with no tests has no verdict")
+//workflowcheck:ignore the map range only validates counts; order can change which bad count an error names, never the verdict
+func foldPhaseEvidence(test testEvidence) (history.EventType, int, map[history.EventType]int, returnPolicy, error) {
+	if strings.TrimSpace(test.TestName) == "" {
+		return "", 0, nil, "", fmt.Errorf("test evidence with empty test name; refusing a producer bug")
 	}
-
-	var anyRunning, anyRequired, anyCanceled, anyBlocking, anyRoutedExhaustion, advisoryUnlaunched, anyUnrecordedRequired, anyUncreditedRecorded bool
-	var runningRuns, canceledRuns, passedRuns, blockingRuns, advisoryRuns int
-	blockingRunsByEvent := map[history.EventType]int{}
-	blockingCredited := true
+	if test.NumberOfRuns < 0 {
+		return "", 0, nil, "", fmt.Errorf("test %s has negative run count %d; refusing a producer bug", test.TestName, test.NumberOfRuns)
+	}
+	// as fail-closed as the disposition switch it fronts
+	if !knownEventSet[test.LatestEvent] {
+		return "", 0, nil, "", fmt.Errorf("test %s has unrecognized event %q; refusing to fold it", test.TestName, test.LatestEvent)
+	}
+	if test.LatestEvent == EventNone && test.NumberOfRuns > 0 {
+		return "", 0, nil, "", fmt.Errorf("test %s has no recorded history yet %d counted runs; refusing a producer bug", test.TestName, test.NumberOfRuns)
+	}
+	if test.LatestEvent == EventNone && test.ReturnPolicy == returnCredit {
+		// the credit verdict compares the attestation against a recorded
+		// event; crediting nothing would mint evidence from thin air
+		return "", 0, nil, "", fmt.Errorf("test %s has no recorded history yet a credit verdict; refusing a producer bug", test.TestName)
+	}
+	for eventType, count := range test.RunsByEvent {
+		if count < 0 || count > test.NumberOfRuns {
+			return "", 0, nil, "", fmt.Errorf("test %s counts %d %s runs of %d; refusing a producer bug", test.TestName, count, eventType, test.NumberOfRuns)
+		}
+	}
 	retestPolicy := returnPolicy("")
-	verdict := EventNone
-	seen := make(map[string]bool, len(evidence))
-
-	for _, test := range evidence {
-		if strings.TrimSpace(test.TestName) == "" {
-			return "", 0, nil, "", fmt.Errorf("test evidence with empty test name; refusing a producer bug")
-		}
-		if seen[test.TestName] {
-			return "", 0, nil, "", fmt.Errorf("test %s appears twice in the evidence; refusing a producer bug", test.TestName)
-		}
-		seen[test.TestName] = true
-		if test.NumberOfRuns < 0 {
-			return "", 0, nil, "", fmt.Errorf("test %s has negative run count %d; refusing a producer bug", test.TestName, test.NumberOfRuns)
-		}
-		// as fail-closed as the disposition switch it fronts
-		if !knownEventSet[test.LatestEvent] {
-			return "", 0, nil, "", fmt.Errorf("test %s has unrecognized event %q; refusing to fold it", test.TestName, test.LatestEvent)
-		}
-		if test.LatestEvent == EventNone && test.NumberOfRuns > 0 {
-			return "", 0, nil, "", fmt.Errorf("test %s has no recorded history yet %d counted runs; refusing a producer bug", test.TestName, test.NumberOfRuns)
-		}
-		if test.LatestEvent == EventNone && test.ReturnPolicy == returnCredit {
-			// the credit verdict compares the attestation against a recorded
-			// event; crediting nothing would mint evidence from thin air
-			return "", 0, nil, "", fmt.Errorf("test %s has no recorded history yet a credit verdict; refusing a producer bug", test.TestName)
-		}
-		for eventType, count := range test.RunsByEvent {
-			if count < 0 || count > test.NumberOfRuns {
-				return "", 0, nil, "", fmt.Errorf("test %s counts %d %s runs of %d; refusing a producer bug", test.TestName, count, eventType, test.NumberOfRuns)
-			}
-		}
-		if !test.AdvisoryOnFailure && test.ReturnPolicy == returnRetestPhase {
-			retestPolicy = returnRetestPhase
-		}
-		if test.LatestEvent == EventRunning {
-			anyRunning = true
-			runningRuns = max(runningRuns, test.NumberOfRuns)
-			continue
-		}
-		if test.AdvisoryOnFailure {
-			// an advisory outcome never gates a node; all a phase owes an advisory test is one run
-			if test.LatestEvent == EventNone {
-				advisoryUnlaunched = true
-			}
-			advisoryRuns = max(advisoryRuns, test.NumberOfRuns)
-			continue
-		}
-		anyRequired = true
-		switch test.LatestEvent {
-		case EventCanceled:
-			anyCanceled = true
-			canceledRuns = max(canceledRuns, test.NumberOfRuns)
-		case EventPassed:
-			passedRuns = max(passedRuns, test.NumberOfRuns)
-		default:
-			if !blockingEvents[test.LatestEvent] {
-				// the non-blocking classes each have an arm above; a class
-				// landing here by elimination would count as blocking without
-				// anyone deciding it should
-				return "", 0, nil, "", fmt.Errorf("test %s has non-blocking event %q with no fold arm; refusing a producer bug", test.TestName, test.LatestEvent)
-			}
-			if test.LatestEvent == EventFailed && test.NumberOfRuns == 0 {
-				// the fold's max() would let a sibling test's real run count
-				// mask this one: caught here, per test, or not at all
-				return "", 0, nil, "", fmt.Errorf("test %s has blocking event %q with no counted runs; refusing a producer bug", test.TestName, test.LatestEvent)
-			}
-			anyBlocking = true
-			// runs and their per-event breakdown come from the same test, so the
-			// reported pair is a combination some test actually produced; ties
-			// keep the first blocking test seen
-			if test.NumberOfRuns > blockingRuns {
-				blockingRuns = test.NumberOfRuns
-				blockingRunsByEvent = test.RunsByEvent
-			}
-			if test.LatestEvent == EventNone {
-				anyUnrecordedRequired = true
-			} else if test.ReturnPolicy != returnCredit {
-				anyUncreditedRecorded = true
-			}
-			if test.ReturnPolicy != returnCredit {
-				blockingCredited = false
-				anyRoutedExhaustion = anyRoutedExhaustion || (routed && test.NumberOfRuns >= maxTestRuns)
-			}
-			if evidenceRank[test.LatestEvent] > evidenceRank[verdict] {
-				verdict = test.LatestEvent
-			}
-		}
+	if !test.AdvisoryOnFailure && test.ReturnPolicy == returnRetestPhase {
+		retestPolicy = returnRetestPhase
 	}
-
-	blocking := func() (history.EventType, int, map[history.EventType]int, returnPolicy, error) {
-		if verdict != EventNone && anyUnrecordedRequired && !anyUncreditedRecorded {
-			// every recorded blocking test is already credited; the unrun
-			// sibling is what the node still owes, not a re-route over evidence
-			// the credit policy already settled
-			return EventNone, 0, nil, retestPolicy, nil
-		}
-		if blockingCredited {
-			return verdict, blockingRuns, blockingRunsByEvent, returnCredit, nil
-		}
-		return verdict, blockingRuns, blockingRunsByEvent, retestPolicy, nil
-	}
-	// the arms follow the member ladder, most protective first: our run, then
-	// a routed exhaustion (both coming), then a cancel and an unrouted
-	// exhaustion (both parked), then due work, then a pass
 	switch {
-	case anyRunning:
+	case test.LatestEvent == EventRunning:
 		// a node mid-test must not be moved, advisory or not
-		return EventRunning, runningRuns, nil, retestPolicy, nil
-	case !anyRequired && advisoryUnlaunched:
+		return EventRunning, test.NumberOfRuns, nil, retestPolicy, nil
+	case test.AdvisoryOnFailure && test.LatestEvent == EventNone:
 		// an advisory-only phase advances on completion, not verdict; an
 		// advisory test with no run within the evidence horizon keeps it open
 		// so a vacuous pass cannot skip it.
 		// runs stay 0: NONE with counted runs reads as a producer bug downstream
 		return EventNone, 0, nil, retestPolicy, nil
-	case !anyRequired:
-		return EventPassed, advisoryRuns, nil, retestPolicy, nil
-	case anyRoutedExhaustion:
-		// the canceled sibling reruns once the node returns
-		return blocking()
-	case anyCanceled:
+	case test.AdvisoryOnFailure:
+		// an advisory outcome never gates a node; all a phase owes an advisory test is one run
+		return EventPassed, test.NumberOfRuns, nil, retestPolicy, nil
+	case test.LatestEvent == EventCanceled:
 		// a cancellation is an intervention: parking loses nothing, the
 		// failure evidence keeps, and routing resumes once it is resolved
-		return EventCanceled, canceledRuns, nil, retestPolicy, nil
-	case !anyBlocking:
-		// deliberately passes even with an unlaunched advisory test beside
-		// it: an advisory test without a run never gates a node — holding
-		// would retroactively re-gate passed nodes whenever a spec later
-		// adds one
-		return EventPassed, passedRuns, nil, retestPolicy, nil
-	default:
-		return blocking()
+		return EventCanceled, test.NumberOfRuns, nil, retestPolicy, nil
+	case test.LatestEvent == EventPassed:
+		return EventPassed, test.NumberOfRuns, nil, retestPolicy, nil
+	case !blockingEvents[test.LatestEvent]:
+		// the non-blocking classes each have an arm above; a class landing
+		// here by elimination would count as blocking without anyone
+		// deciding it should
+		return "", 0, nil, "", fmt.Errorf("test %s has non-blocking event %q with no fold arm; refusing a producer bug", test.TestName, test.LatestEvent)
+	case test.LatestEvent == EventFailed && test.NumberOfRuns == 0:
+		// a failure is a run's outcome, so it cannot stand on none
+		return "", 0, nil, "", fmt.Errorf("test %s has blocking event %q with no counted runs; refusing a producer bug", test.TestName, test.LatestEvent)
 	}
+	// with no counted runs the breakdown is empty, whatever the read carried
+	runsByEvent := map[history.EventType]int{}
+	if test.NumberOfRuns > 0 {
+		runsByEvent = test.RunsByEvent
+	}
+	if test.ReturnPolicy == returnCredit {
+		return test.LatestEvent, test.NumberOfRuns, runsByEvent, returnCredit, nil
+	}
+	return test.LatestEvent, test.NumberOfRuns, runsByEvent, retestPolicy, nil
 }
 
 // decideDisposition picks what to do with one node. The switch is total over

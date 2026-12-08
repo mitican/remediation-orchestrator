@@ -496,7 +496,7 @@ func (t *tickRun) deriveTickConditions(selected *SelectResult) error {
 	return nil
 }
 
-// raiseFailureCap raises failure_cap_exceeded, data-only like advisory_unrun:
+// raiseFailureCap raises failure_cap_exceeded, data-only like graduation_held:
 // routed exhaustion is news about nodes that already left this tick, never
 // clearing. The judge stage decides it, so a dry tick raises it too
 func (t *tickRun) raiseFailureCap() {

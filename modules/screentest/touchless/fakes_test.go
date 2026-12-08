@@ -662,14 +662,14 @@ func (f *fakeCluster) ReadLockHolders(_ workflow.Context, hostnames []string) (m
 // ReadTestStatuses answers for exactly the requested nodes, production's
 // shape: a node with no seeded status reads as no recorded history, and a
 // status seeded for an unrequested node never leaks into another read
-func (f *fakeCluster) ReadTestStatuses(_ workflow.Context, _ pipeline.ResolvedScope, _ pipeline.PhaseType, test suite, nodes []NodeRef) (map[string]nodeTestStatus, error) {
-	f.statusReads = append(f.statusReads, test.name())
+func (f *fakeCluster) ReadTestStatuses(_ workflow.Context, _ pipeline.ResolvedScope, phase pipeline.PhaseType, test suite, nodes []NodeRef) (map[string]nodeTestStatus, error) {
+	f.statusReads = append(f.statusReads, test.name(phase))
 	if f.evidenceErr != nil {
 		return nil, f.evidenceErr
 	}
 	statuses := make(map[string]nodeTestStatus, len(nodes))
 	for _, node := range nodes {
-		if status, recorded := f.statusesByTest[test.name()][node.DatacenterNodeID]; recorded {
+		if status, recorded := f.statusesByTest[test.name(phase)][node.DatacenterNodeID]; recorded {
 			statuses[node.DatacenterNodeID] = status
 		}
 	}
@@ -1031,16 +1031,14 @@ func (f *fakeCluster) launchShouldFail(nodes []NodeRef) bool {
 	return false
 }
 
-func (f *fakeCluster) ResolveTests(_ workflow.Context, phase pipeline.PhaseType, tests []suite) error {
+func (f *fakeCluster) ResolveTest(_ workflow.Context, phase pipeline.PhaseType, test suite) error {
 	if f.resolveErr != nil {
 		return f.resolveErr
 	}
 	if f.resolvedTests == nil {
 		f.resolvedTests = map[pipeline.PhaseType][]string{}
 	}
-	for _, test := range tests {
-		f.resolvedTests[phase] = append(f.resolvedTests[phase], test.name())
-	}
+	f.resolvedTests[phase] = append(f.resolvedTests[phase], test.name(phase))
 	return nil
 }
 
@@ -1059,7 +1057,7 @@ func (f *fakeCluster) Launch(ctx workflow.Context, scope pipeline.ResolvedScope,
 	for _, node := range req.Nodes {
 		hostnames = append(hostnames, node.Hostname)
 	}
-	f.log("launch:" + strings.Join(hostnames, ",") + ":" + suite{ScriptName: req.TestScriptName, WorkflowName: req.TestWorkflowName}.name())
+	f.log("launch:" + strings.Join(hostnames, ",") + ":" + suite{ScriptName: req.TestScriptName, WorkflowName: req.TestWorkflowName}.name(req.Phase))
 	f.launchFloors = append(f.launchFloors, req.MinLaunchable)
 	f.launchTags = append(f.launchTags, append([]string(nil), req.RunTags...))
 	if f.outcomelessLaunches {
@@ -1130,11 +1128,7 @@ func (f *fakeCluster) GetOrCreatePipelineRun(_ workflow.Context, scope pipeline.
 }
 
 func (f *fakeCluster) ResetPhaseTest(_ workflow.Context, scope pipeline.ResolvedScope, req ResetPhaseTestRequest) error {
-	names := make([]string, 0, len(req.Tests))
-	for _, test := range req.Tests {
-		names = append(names, test.name())
-	}
-	f.log("reset:" + strings.Join(hostnamesOf(req.Nodes), ",") + ":" + strings.Join(names, "+"))
+	f.log("reset:" + strings.Join(hostnamesOf(req.Nodes), ",") + ":" + req.Test.name(req.Phase))
 	f.resetCalls = append(f.resetCalls, req)
 	f.resetScopes = append(f.resetScopes, scope.Scope())
 	return f.resetErr

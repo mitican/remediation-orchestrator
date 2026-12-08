@@ -19,11 +19,12 @@ func readerPhase() phaseSpec {
 	return phaseSpec{Name: "MNST", Role: "screening", GroupingUnit: groupingUnitDomain, MinNodes: 2, MaxTestRuns: 3}
 }
 
-func readerTests() []suite {
-	return []suite{
-		{SuiteName: "mnst", ScriptName: "screentest", WorkflowName: "mnst"},
-		{SuiteName: "mnst", ScriptName: "screentest", WorkflowName: "mnst_advisory", AdvisoryOnFailure: true},
-	}
+func readerTest() suite {
+	return suite{ScriptName: "screentest", WorkflowName: "mnst"}
+}
+
+func readerAdvisoryTest() suite {
+	return suite{ScriptName: "screentest", WorkflowName: "mnst_advisory", AdvisoryOnFailure: true}
 }
 
 func TestPlanPhaseEvidenceFoldsPerNode(t *testing.T) {
@@ -31,27 +32,19 @@ func TestPlanPhaseEvidenceFoldsPerNode(t *testing.T) {
 		{Hostname: "n1", DatacenterNodeID: "d1"},
 		{Hostname: "n2", DatacenterNodeID: "d2"},
 	}
-	tests := readerTests()
-	reads := []testRead{
-		{Test: tests[0], Statuses: map[string]nodeTestStatus{
-			"d1": {LatestEvent: EventPassed, NumberOfRuns: 1},
-			"d2": {LatestEvent: EventFailed, NumberOfRuns: 2},
-		}},
-		{Test: tests[1], Statuses: map[string]nodeTestStatus{
-			"d1": {LatestEvent: EventFailed, NumberOfRuns: 1},
-			"d2": {LatestEvent: EventPassed, NumberOfRuns: 1},
-		}},
-	}
-	snapshots, err := planPhaseEvidence(readerPhase(), nodes, reads, nil, failureRoute{}, nil)
+	read := testRead{Test: readerTest(), Statuses: map[string]nodeTestStatus{
+		"d1": {LatestEvent: EventPassed, NumberOfRuns: 1},
+		"d2": {LatestEvent: EventFailed, NumberOfRuns: 2},
+	}}
+	snapshots, err := planPhaseEvidence(readerPhase(), nodes, read, nil, failureRoute{}, nil)
 	if err != nil {
 		t.Fatalf("planPhaseEvidence: %v", err)
 	}
 	if len(snapshots) != 2 {
 		t.Fatalf("snapshots = %+v, want one per node in order", snapshots)
 	}
-	// n1: required passed, advisory failed — an advisory outcome never gates
 	if snapshots[0].LatestEvent != EventPassed || snapshots[0].NumberOfRuns != 1 {
-		t.Errorf("n1 = %+v, want a pass: the advisory test's failure is advisory", snapshots[0])
+		t.Errorf("n1 = %+v, want its pass", snapshots[0])
 	}
 	// n2: required failed with attempts left
 	if snapshots[1].LatestEvent != EventFailed || snapshots[1].NumberOfRuns != 2 {
@@ -63,12 +56,7 @@ func TestPlanPhaseEvidenceAbsentTestBlocks(t *testing.T) {
 	// a spec-declared required test the read could not account for must never
 	// silently pass the phase
 	nodes := []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}
-	tests := readerTests()
-	reads := []testRead{
-		{Test: tests[0]},
-		{Test: tests[1], Statuses: map[string]nodeTestStatus{"d1": {LatestEvent: EventPassed, NumberOfRuns: 1}}},
-	}
-	snapshots, err := planPhaseEvidence(readerPhase(), nodes, reads, nil, failureRoute{}, nil)
+	snapshots, err := planPhaseEvidence(readerPhase(), nodes, testRead{Test: readerTest()}, nil, failureRoute{}, nil)
 	if err != nil {
 		t.Fatalf("planPhaseEvidence: %v", err)
 	}
@@ -83,7 +71,7 @@ func TestPlanPhaseEvidenceAbsentTestBlocks(t *testing.T) {
 func TestPlanPhaseEvidenceStampsTheClassifiersVerdict(t *testing.T) {
 	for _, class := range allDispositions {
 		shape := snapshotFor(class)
-		read := testRead{Test: readerTests()[0]}
+		read := testRead{Test: readerTest()}
 		if shape.LatestEvent != EventNone {
 			read.Statuses = map[string]nodeTestStatus{shape.DatacenterNodeID: {
 				LatestEvent:  shape.LatestEvent,
@@ -111,7 +99,7 @@ func TestPlanPhaseEvidenceStampsTheClassifiersVerdict(t *testing.T) {
 			remediation[shape.Hostname] = remediationEvents{ExitedAt: shape.RetestResetAt.Add(-time.Second)}
 			marks = map[string]retestMarks{shape.DatacenterNodeID: {ResetAt: shape.RetestResetAt, RoutedAt: time.Unix(1, 0)}}
 		}
-		snapshots, err := planPhaseEvidence(readerPhase(), []NodeRef{shape.NodeRef}, []testRead{read}, remediation, route, marks)
+		snapshots, err := planPhaseEvidence(readerPhase(), []NodeRef{shape.NodeRef}, read, remediation, route, marks)
 		if err != nil {
 			t.Errorf("class %s: planPhaseEvidence: %v", class, err)
 			continue
@@ -124,28 +112,22 @@ func TestPlanPhaseEvidenceStampsTheClassifiersVerdict(t *testing.T) {
 
 func TestPlanPhaseEvidenceRefusesProducerBugs(t *testing.T) {
 	node := []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}
-	pair := func(first map[string]nodeTestStatus) []testRead {
-		tests := readerTests()
-		return []testRead{{Test: tests[0], Statuses: first}, {Test: tests[1]}}
+	read := func(statuses map[string]nodeTestStatus) testRead {
+		return testRead{Test: readerTest(), Statuses: statuses}
 	}
 	tests := []struct {
 		name  string
 		nodes []NodeRef
-		reads []testRead
+		read  testRead
 		want  string
 	}{
-		{"no tests", node, nil, "no tests"},
-		{"node without identity", []NodeRef{{Hostname: "n1"}}, pair(nil), "no datacenter node id"},
-		{"duplicate node", []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}, {Hostname: "n1b", DatacenterNodeID: "d1"}}, pair(nil), "twice"},
-		{"unmapped event", node, pair(map[string]nodeTestStatus{"d1": {LatestEvent: "WEIRD", NumberOfRuns: 1}}), "unrecognized"},
-		{"duplicate test in reads", node, func() []testRead {
-			tests := readerTests()
-			return []testRead{{Test: tests[0]}, {Test: tests[0]}}
-		}(), "twice"},
+		{"node without identity", []NodeRef{{Hostname: "n1"}}, read(nil), "no datacenter node id"},
+		{"duplicate node", []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}, {Hostname: "n1b", DatacenterNodeID: "d1"}}, read(nil), "twice"},
+		{"unmapped event", node, read(map[string]nodeTestStatus{"d1": {LatestEvent: "WEIRD", NumberOfRuns: 1}}), "unrecognized"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := planPhaseEvidence(readerPhase(), tt.nodes, tt.reads, nil, failureRoute{}, nil)
+			_, err := planPhaseEvidence(readerPhase(), tt.nodes, tt.read, nil, failureRoute{}, nil)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %v, want it to say %q", err, tt.want)
 			}
@@ -172,13 +154,12 @@ func TestStoryFieldDecisionIsExplicit(t *testing.T) {
 		"NextPhase":        "excluded: presentation-only, nothing decides off it",
 		"ToRole":           "excluded: a handoff's destination is written with it, never a story of its own",
 		"Group":            "excluded: effect field, not record content",
-		"ResetTests":       "excluded: effect field, not record content",
+		"ResetTest":        "excluded: effect field, not record content",
 		"Unit":             "excluded: effect field, not record content",
 		"DomainName":       "excluded: effect field, not record content",
 		"RackName":         "excluded: effect field, not record content",
 		"TestScriptName":   "excluded: effect field, not record content",
 		"TestWorkflowName": "excluded: effect field, not record content",
-		"SuiteName":        "excluded: effect field, not record content",
 		"Invocations":      "excluded: effect field, not record content",
 		"RunTags":          "excluded: effect field, not record content",
 		"MinLaunchable":    "excluded: effect field, not record content",
@@ -314,18 +295,17 @@ func TestClassifierHasOneCallSite(t *testing.T) {
 	}
 }
 
-func TestPerTestSettlement(t *testing.T) {
-	tests := readerTests()
-	reads := []testRead{
-		{Test: tests[0], Statuses: map[string]nodeTestStatus{
-			"d1": {LatestEvent: EventFailed, NumberOfRuns: 3},
-		}},
-		{Test: tests[1]},
-	}
-	got := perTestSettlement(reads, "d1")
-	want := "screentest/mnst: FAILED after 3 run(s), screentest/mnst_advisory: no recorded run"
-	if got != want {
-		t.Errorf("settlement = %q, want %q: read order, every test accounted", got, want)
+func TestTestSettlement(t *testing.T) {
+	read := testRead{Test: readerTest(), Statuses: map[string]nodeTestStatus{
+		"d1": {LatestEvent: EventFailed, NumberOfRuns: 3},
+	}}
+	for id, want := range map[string]string{
+		"d1": "screentest/mnst: FAILED after 3 run(s)",
+		"d2": "screentest/mnst: no recorded run",
+	} {
+		if got := testSettlement(read, id); got != want {
+			t.Errorf("settlement for %s = %q, want %q", id, got, want)
+		}
 	}
 }
 
@@ -573,21 +553,18 @@ func TestPlanPhaseEvidenceFoldsAReturnByPolicy(t *testing.T) {
 	cases := []struct {
 		name  string
 		route failureRoute
-		reads []testRead
+		read  testRead
 		want  disposition
 	}{
-		{"a required failure the exit postdates is pending a retest", retestRoute(), []testRead{{Test: readerTests()[0], Statuses: map[string]nodeTestStatus{"d1": failed}}}, dispositionRetestPending},
-		{"a required failure the exit postdates is credited under credit", creditRoute(), []testRead{{Test: readerTests()[0], Statuses: map[string]nodeTestStatus{"d1": failed}}}, dispositionSettledCredited},
-		{"an advisory failure triggers nothing", retestRoute(), []testRead{
-			{Test: readerTests()[0], Statuses: map[string]nodeTestStatus{"d1": {LatestEvent: EventPassed, NumberOfRuns: 1}}},
-			{Test: readerTests()[1], Statuses: map[string]nodeTestStatus{"d1": failed}},
-		}, dispositionSettledPass},
-		{"a pass is no returnee", retestRoute(), []testRead{{Test: readerTests()[0], Statuses: map[string]nodeTestStatus{"d1": {LatestEvent: EventPassed, LastEventAt: failedAt, NumberOfRuns: 1}}}}, dispositionSettledPass},
-		{"a failure after the exit is its own", retestRoute(), []testRead{{Test: readerTests()[0], Statuses: map[string]nodeTestStatus{"d1": {LatestEvent: EventFailed, LastEventAt: failedAt.Add(2 * time.Hour), NumberOfRuns: 3}}}}, dispositionSettledExhausted},
+		{"a required failure the exit postdates is pending a retest", retestRoute(), testRead{Test: readerTest(), Statuses: map[string]nodeTestStatus{"d1": failed}}, dispositionRetestPending},
+		{"a required failure the exit postdates is credited under credit", creditRoute(), testRead{Test: readerTest(), Statuses: map[string]nodeTestStatus{"d1": failed}}, dispositionSettledCredited},
+		{"an advisory failure triggers nothing", retestRoute(), testRead{Test: readerAdvisoryTest(), Statuses: map[string]nodeTestStatus{"d1": failed}}, dispositionSettledPass},
+		{"a pass is no returnee", retestRoute(), testRead{Test: readerTest(), Statuses: map[string]nodeTestStatus{"d1": {LatestEvent: EventPassed, LastEventAt: failedAt, NumberOfRuns: 1}}}, dispositionSettledPass},
+		{"a failure after the exit is its own", retestRoute(), testRead{Test: readerTest(), Statuses: map[string]nodeTestStatus{"d1": {LatestEvent: EventFailed, LastEventAt: failedAt.Add(2 * time.Hour), NumberOfRuns: 3}}}, dispositionSettledExhausted},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			snapshots, err := planPhaseEvidence(readerPhase(), node, tc.reads, remediation, tc.route, nil)
+			snapshots, err := planPhaseEvidence(readerPhase(), node, tc.read, remediation, tc.route, nil)
 			if err != nil || snapshots[0].Disposition != tc.want {
 				t.Errorf("disposition = %v, %v, want %s", snapshots, err, tc.want)
 			}

@@ -29,7 +29,8 @@ func (m *Module) reconcileMarked(ctx workflow.Context, tick *TickContext, phase 
 	if err != nil {
 		return nil, err
 	}
-	var reads []testRead
+	var read testRead
+	readDone := false
 	var lifted []NodeRef
 	for _, node := range refs {
 		owed := walked[node.Hostname]
@@ -39,12 +40,13 @@ func (m *Module) reconcileMarked(ctx workflow.Context, tick *TickContext, phase 
 		}
 		var plan []PlannedAction
 		if facts.ownedHere {
-			if reads == nil {
-				if reads, _, err = m.readPhaseSnapshots(ctx, tick, phase, refs); err != nil {
+			if !readDone {
+				if read, _, err = m.readPhaseSnapshots(ctx, tick, phase, refs); err != nil {
 					return nil, err
 				}
+				readDone = true
 			}
-			if plan, err = replayDelivery(phase, route, owed, perTestSettlement(reads, node.DatacenterNodeID), marked[node.Hostname]); err != nil {
+			if plan, err = replayDelivery(phase, route, owed, testSettlement(read, node.DatacenterNodeID), marked[node.Hostname]); err != nil {
 				return nil, err
 			}
 			facts.planned = len(plan) > 0

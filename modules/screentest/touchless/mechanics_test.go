@@ -129,7 +129,7 @@ func TestLaunchActionStatesTags(t *testing.T) {
 		{DatacenterNodeID: "d-n1", Hostname: "n1", Domain: "d001", Rack: "d001-r1"},
 		{DatacenterNodeID: "d-n2", Hostname: "n2", Domain: "d001", Rack: "d001-r2"},
 		{DatacenterNodeID: "d-n3", Hostname: "n3"},
-	}, "st", "snst", "snst", "d001", 2, 30, nil, nil, nil)
+	}, "st", "snst", "d001", 2, 30, nil, nil, nil)
 	want := []string{"snst", "d001", "d001-r1", "d001-r2"}
 	if !reflect.DeepEqual(action.RunTags, want) {
 		t.Errorf("run tags = %v, want %v", action.RunTags, want)
@@ -146,12 +146,12 @@ func TestLaunchActionStatesTags(t *testing.T) {
 // tags; a test with none keeps the untagged shape
 func TestLaunchActionAppendsTestTags(t *testing.T) {
 	nodes := []NodeRef{{DatacenterNodeID: "d-n1", Hostname: "n1", Domain: "d001"}}
-	tagged := newLaunchAction(pipeline.PhaseSNST, groupingUnitNode, nodes, "st", "wlst", "wlst", "d001", 1, 0, nil, []string{"custom-workload"}, nil)
+	tagged := newLaunchAction(pipeline.PhaseSNST, groupingUnitNode, nodes, "st", "wlst", "d001", 1, 0, nil, []string{"custom-workload"}, nil)
 	want := []string{"snst", "d001", "custom-workload"}
 	if !reflect.DeepEqual(tagged.RunTags, want) {
 		t.Errorf("run tags = %v, want %v", tagged.RunTags, want)
 	}
-	untagged := newLaunchAction(pipeline.PhaseSNST, groupingUnitNode, nodes, "st", "wlst", "wlst", "d001", 1, 0, nil, nil, nil)
+	untagged := newLaunchAction(pipeline.PhaseSNST, groupingUnitNode, nodes, "st", "wlst", "d001", 1, 0, nil, nil, nil)
 	if !reflect.DeepEqual(untagged.RunTags, []string{"snst", "d001"}) {
 		t.Errorf("run tags = %v, want a test without tags unchanged", untagged.RunTags)
 	}
@@ -169,12 +169,12 @@ func TestValidatePlanChecksKindRequiredFields(t *testing.T) {
 		action PlannedAction
 		want   string
 	}{
-		{"launch without test identity", PlannedAction{Kind: ActionLaunch, Nodes: nodes, Phase: pipeline.PhaseSNST, SuiteName: "snst"}, "the test to dispatch"},
-		{"launch without suite", PlannedAction{Kind: ActionLaunch, Nodes: nodes, Phase: pipeline.PhaseSNST, TestScriptName: "s", TestWorkflowName: "w"}, "suite"},
-		{"launch without a floor", PlannedAction{Kind: ActionLaunch, Nodes: nodes, Phase: pipeline.PhaseSNST, TestScriptName: "s", TestWorkflowName: "w", SuiteName: "snst", RunTags: []string{"SNST"}}, "launch floor"},
-		{"launch floor above the cohort", PlannedAction{Kind: ActionLaunch, Nodes: nodes, Phase: pipeline.PhaseSNST, TestScriptName: "s", TestWorkflowName: "w", SuiteName: "snst", RunTags: []string{"SNST"}, MinLaunchable: 2}, "launch floor"},
-		{"launch without tags", PlannedAction{Kind: ActionLaunch, Nodes: nodes, Phase: pipeline.PhaseSNST, TestScriptName: "s", TestWorkflowName: "w", SuiteName: "snst"}, "run tags"},
-		{"dispatch launch without a node id", PlannedAction{Kind: ActionLaunch, Nodes: []NodeRef{{Hostname: "n1"}}, Phase: pipeline.PhaseSNST, TestScriptName: "s", TestWorkflowName: "w", SuiteName: "snst", RunTags: []string{"SNST"}, MinLaunchable: 1, Invocations: []specInvocation{{}}}, "datacenter node id"},
+		{"launch without test identity", PlannedAction{Kind: ActionLaunch, Nodes: nodes, Phase: pipeline.PhaseSNST}, "the test to dispatch"},
+		{"launch without phase", PlannedAction{Kind: ActionLaunch, Nodes: nodes, TestScriptName: "s", TestWorkflowName: "w"}, "names no phase"},
+		{"launch without a floor", PlannedAction{Kind: ActionLaunch, Nodes: nodes, Phase: pipeline.PhaseSNST, TestScriptName: "s", TestWorkflowName: "w", RunTags: []string{"SNST"}}, "launch floor"},
+		{"launch floor above the cohort", PlannedAction{Kind: ActionLaunch, Nodes: nodes, Phase: pipeline.PhaseSNST, TestScriptName: "s", TestWorkflowName: "w", RunTags: []string{"SNST"}, MinLaunchable: 2}, "launch floor"},
+		{"launch without tags", PlannedAction{Kind: ActionLaunch, Nodes: nodes, Phase: pipeline.PhaseSNST, TestScriptName: "s", TestWorkflowName: "w"}, "run tags"},
+		{"dispatch launch without a node id", PlannedAction{Kind: ActionLaunch, Nodes: []NodeRef{{Hostname: "n1"}}, Phase: pipeline.PhaseSNST, TestScriptName: "s", TestWorkflowName: "w", RunTags: []string{"SNST"}, MinLaunchable: 1, Invocations: []specInvocation{{}}}, "datacenter node id"},
 		{"record without transition", newRecordAction(pipeline.PhaseSNST, nodes, "", pipeline.PhaseStatusFailed, pipeline.ReasonCodeNone, "x"), "transition"},
 		{"record without status", newRecordAction(pipeline.PhaseSNST, nodes, pipeline.NodeTransitionPhaseFailed, "", pipeline.ReasonCodeNone, "x"), "phase status"},
 		{"record without reason code", newRecordAction(pipeline.PhaseSNST, nodes, pipeline.NodeTransitionPhaseFailed, pipeline.PhaseStatusFailed, "", "x"), "reason code"},
@@ -190,7 +190,7 @@ func TestValidatePlanChecksKindRequiredFields(t *testing.T) {
 }
 
 func TestValidatePlanKeepsLegacyHostnameOnlyLaunches(t *testing.T) {
-	action := newLaunchAction(pipeline.PhaseSNST, groupingUnitNode, []NodeRef{{Hostname: "n1"}}, "st", "snst", "snst", "n1", 1, 0, nil, nil, nil)
+	action := newLaunchAction(pipeline.PhaseSNST, groupingUnitNode, []NodeRef{{Hostname: "n1"}}, "st", "snst", "n1", 1, 0, nil, nil, nil)
 	if err := validatePlan([]PlannedAction{action}); err != nil {
 		t.Errorf("legacy launch = %v, want hostname-only behavior unchanged", err)
 	}
@@ -286,7 +286,7 @@ func TestLaunchDispatchesSuiteToNodes(t *testing.T) {
 	_, err := e.runActions(nil, 1, []PlannedAction{{
 		Kind:           ActionLaunch,
 		Nodes:          []NodeRef{{DatacenterNodeID: "d-n1", Hostname: "n1"}, {DatacenterNodeID: "d-n2", Hostname: "n2"}},
-		TestScriptName: "st", TestWorkflowName: "mnst", SuiteName: "mnst", Group: "d1", Phase: pipeline.PhaseMNST, RunTags: []string{"MNST"}, MinLaunchable: 2,
+		TestScriptName: "st", TestWorkflowName: "mnst", Group: "d1", Phase: pipeline.PhaseMNST, RunTags: []string{"MNST"}, MinLaunchable: 2,
 	}})
 	if err != nil {
 		t.Fatalf("run: %v", err)
@@ -306,7 +306,7 @@ func discoveryPhase() phaseSpec {
 func discoveryTick(m *Module) *TickContext {
 	tick := bareTick(m)
 	walked := discoveryPhase()
-	walked.Suites, walked.MaxTestRuns, walked.OnPassToGraduationRole = []suite{{SuiteName: "snst", ScriptName: "st", WorkflowName: "snst"}}, 1, "healthy"
+	walked.Suite, walked.MaxTestRuns, walked.OnPassToGraduationRole = suite{ScriptName: "st", WorkflowName: "snst"}, 1, "healthy"
 	tick.spec = &pipelineSpec{
 		roles:  map[string]role{"screening": {name: "screening", class: roleClassTesting}},
 		Phases: []phaseSpec{walked},
@@ -523,7 +523,6 @@ func TestLaunchRequestFieldDecisionIsExplicit(t *testing.T) {
 		"Nodes":            "relayed from PlannedAction.Nodes",
 		"TestScriptName":   "relayed from PlannedAction.TestScriptName",
 		"TestWorkflowName": "relayed from PlannedAction.TestWorkflowName",
-		"SuiteName":        "relayed from PlannedAction.SuiteName",
 		"Invocations":      "relayed from PlannedAction.Invocations",
 		"Phase":            "relayed from PlannedAction.Phase",
 		"Group":            "relayed from PlannedAction.Group",
@@ -545,7 +544,7 @@ func TestExecutorRelaysDispatchInputsToLauncher(t *testing.T) {
 	cluster := newFakeCluster()
 	input := validDispatchBuildInput()
 	action := newLaunchAction(pipeline.PhaseSNST, groupingUnitNode, input.Nodes,
-		"screen.star", "screen_contract_dispatch_phase", input.SuiteName,
+		"screen.star", "screen_contract_dispatch_phase",
 		"rack-a", 1, 0, nil, nil, input.Invocations)
 	if _, err := newExecutor(cluster.deps()).run(nil, liveScope(t), 42, []PlannedAction{action}, &launchPacing{}); err != nil {
 		t.Fatalf("run: %v", err)
@@ -554,16 +553,16 @@ func TestExecutorRelaysDispatchInputsToLauncher(t *testing.T) {
 		t.Fatalf("launch requests = %d, want 1", len(cluster.launchRequests))
 	}
 	req := cluster.launchRequests[0]
-	if req.SuiteName != action.SuiteName || !reflect.DeepEqual(req.Invocations, action.Invocations) {
-		t.Errorf("launch request = %+v, want suite and invocations from the action", req)
+	if req.Phase != action.Phase || !reflect.DeepEqual(req.Invocations, action.Invocations) {
+		t.Errorf("launch request = %+v, want phase and invocations from the action", req)
 	}
 }
 
 func TestExecutorContinuesPastRefusedLaunches(t *testing.T) {
 	fake := newFakeCluster()
 	fake.refuseLaunches = true
-	first := newLaunchAction("SNST", groupingUnitNode, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}, "st", "snst", "snst", "n1", 1, 0, nil, nil, nil)
-	second := newLaunchAction("SNST", groupingUnitNode, []NodeRef{{Hostname: "n2", DatacenterNodeID: "d2"}}, "st", "snst", "snst", "n2", 1, 0, nil, nil, nil)
+	first := newLaunchAction("SNST", groupingUnitNode, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}, "st", "snst", "n1", 1, 0, nil, nil, nil)
+	second := newLaunchAction("SNST", groupingUnitNode, []NodeRef{{Hostname: "n2", DatacenterNodeID: "d2"}}, "st", "snst", "n2", 1, 0, nil, nil, nil)
 
 	report, err := newExecutor(fake.deps()).run(nil, liveScope(t), 1, []PlannedAction{first, second}, &launchPacing{})
 	if err != nil {
@@ -587,7 +586,7 @@ func TestExecutorContinuesPastRefusedLaunches(t *testing.T) {
 func TestExecutorReportsFailedLaunches(t *testing.T) {
 	fake := newFakeCluster()
 	fake.launchErr = errBoom
-	action := newLaunchAction("SNST", groupingUnitNode, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}, "st", "snst", "snst", "n1", 1, 0, nil, nil, nil)
+	action := newLaunchAction("SNST", groupingUnitNode, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}, "st", "snst", "n1", 1, 0, nil, nil, nil)
 
 	report, err := newExecutor(fake.deps()).run(nil, liveScope(t), 1, []PlannedAction{action}, &launchPacing{})
 	if err == nil {
@@ -605,7 +604,7 @@ func TestExecutorReportsFailedLaunches(t *testing.T) {
 func TestExecutorRefusesOutcomelessLaunch(t *testing.T) {
 	fake := newFakeCluster()
 	fake.outcomelessLaunches = true
-	action := newLaunchAction("SNST", groupingUnitNode, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}, "st", "snst", "snst", "n1", 1, 0, nil, nil, nil)
+	action := newLaunchAction("SNST", groupingUnitNode, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}, "st", "snst", "n1", 1, 0, nil, nil, nil)
 	report, err := newExecutor(fake.deps()).run(nil, liveScope(t), 1, []PlannedAction{action}, &launchPacing{})
 	if err == nil {
 		t.Fatal("a nil outcome with nil error was performed on trust")
@@ -649,7 +648,7 @@ func TestExecutorPacesLaunchesAcrossSharedPasses(t *testing.T) {
 	e := newExecutor(cluster.deps())
 	launch := func(hostname string) []PlannedAction {
 		return []PlannedAction{newLaunchAction(pipeline.PhaseSNST, groupingUnitNode,
-			[]NodeRef{{Hostname: hostname, DatacenterNodeID: "d-" + hostname}}, "st", "snst", "snst", hostname, 1, 30, nil, nil, nil)}
+			[]NodeRef{{Hostname: hostname, DatacenterNodeID: "d-" + hostname}}, "st", "snst", hostname, 1, 30, nil, nil, nil)}
 	}
 	receipt := []PlannedAction{newRecordAction(pipeline.PhaseSNST,
 		[]NodeRef{{DatacenterNodeID: "d-n1", Hostname: "n1"}},
@@ -755,7 +754,7 @@ func TestExecutorErrorExitKeepsRefusalPartition(t *testing.T) {
 	fake := newFakeCluster()
 	fake.refuseLaunches = true
 	fake.moveErr = errBoom
-	refused := newLaunchAction("SNST", groupingUnitNode, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}, "st", "snst", "snst", "n1", 1, 0, nil, nil, nil)
+	refused := newLaunchAction("SNST", groupingUnitNode, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}, "st", "snst", "n1", 1, 0, nil, nil, nil)
 	failing := newMoveAction("SNST", []NodeRef{{Hostname: "n2", DatacenterNodeID: "d2"}}, "breakfix", "failed SNST")
 	never := newResumeAction("SNST", []NodeRef{{Hostname: "n3", DatacenterNodeID: "d3"}}, "lift")
 
@@ -875,7 +874,7 @@ func TestExecutorPerformsResetPhaseTest(t *testing.T) {
 	cluster := newFakeCluster()
 	e := newExecutor(cluster.deps())
 	nodes := []NodeRef{{DatacenterNodeID: "d-n1", Hostname: "n1"}, {DatacenterNodeID: "d-n2", Hostname: "n2"}}
-	action := newResetPhaseTestAction(pipeline.PhaseSNST, groupingUnitDomain, nodes, []suite{{ScriptName: "st", WorkflowName: "snst"}})
+	action := newResetPhaseTestAction(pipeline.PhaseSNST, groupingUnitDomain, nodes, suite{ScriptName: "st", WorkflowName: "snst"})
 	if _, err := e.run(nil, liveScope(t), 1, []PlannedAction{action}, &launchPacing{}); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -883,7 +882,7 @@ func TestExecutorPerformsResetPhaseTest(t *testing.T) {
 		t.Fatalf("resets = %+v, want exactly one", cluster.resetCalls)
 	}
 	got := cluster.resetCalls[0]
-	if got.Phase != pipeline.PhaseSNST || len(got.Tests) != 1 || got.Tests[0].name() != "st/snst" || len(got.Nodes) != 2 ||
+	if got.Phase != pipeline.PhaseSNST || got.Test.name(got.Phase) != "st/snst" || len(got.Nodes) != 2 ||
 		cluster.resetScopes[0] != liveScope(t).Scope() {
 		t.Errorf("reset = %+v, want the plan's phase, test and nodes under the tick's scope", got)
 	}
@@ -895,7 +894,7 @@ func TestExecutorReportsAFailedReset(t *testing.T) {
 	cluster.resetErr = errBoom
 	e := newExecutor(cluster.deps())
 	node := []NodeRef{{DatacenterNodeID: "d-n1", Hostname: "n1"}}
-	_, err := e.runActions(nil, 1, []PlannedAction{newResetPhaseTestAction(pipeline.PhaseSNST, groupingUnitDomain, node, []suite{{ScriptName: "st", WorkflowName: "snst"}})})
+	_, err := e.runActions(nil, 1, []PlannedAction{newResetPhaseTestAction(pipeline.PhaseSNST, groupingUnitDomain, node, suite{ScriptName: "st", WorkflowName: "snst"})})
 	var failed *actionFailure
 	if !errors.As(err, &failed) || failed.action.Kind != ActionResetPhaseTest {
 		t.Errorf("err = %v, want the reset named as the failed action", err)
@@ -906,9 +905,9 @@ func TestExecutorReportsAFailedReset(t *testing.T) {
 func TestValidatePlanChecksResetFields(t *testing.T) {
 	named := []NodeRef{{DatacenterNodeID: "d-n1", Hostname: "n1"}}
 	cases := map[string]PlannedAction{
-		"without tests":         {Kind: ActionResetPhaseTest, Nodes: named, Phase: pipeline.PhaseSNST},
-		"without test identity": {Kind: ActionResetPhaseTest, Nodes: named, Phase: pipeline.PhaseSNST, ResetTests: []suite{{ScriptName: "st"}}},
-		"without a node id":     newResetPhaseTestAction(pipeline.PhaseSNST, groupingUnitDomain, []NodeRef{{Hostname: "n1"}}, []suite{{ScriptName: "st", WorkflowName: "snst"}}),
+		"without a test":        {Kind: ActionResetPhaseTest, Nodes: named, Phase: pipeline.PhaseSNST},
+		"without test identity": {Kind: ActionResetPhaseTest, Nodes: named, Phase: pipeline.PhaseSNST, ResetTest: suite{ScriptName: "st"}},
+		"without a node id":     newResetPhaseTestAction(pipeline.PhaseSNST, groupingUnitDomain, []NodeRef{{Hostname: "n1"}}, suite{ScriptName: "st", WorkflowName: "snst"}),
 	}
 	for name, action := range cases {
 		t.Run(name, func(t *testing.T) {
