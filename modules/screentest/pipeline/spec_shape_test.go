@@ -18,7 +18,7 @@ func TestCompareRegisteredSpecs(t *testing.T) {
 		"multi":{"script_name":"st","workflow_name":"multi_node"}
 	}}`
 	equivalent := strings.NewReplacer(
-		first+","+last, last+","+strings.Replace(first, `"smoke","load"`, `"load","smoke"`, 1),
+		first+","+last, strings.Replace(last, `"suites":["multi"]`, `"suite":"multi"`, 1)+","+strings.Replace(first, `"smoke","load"`, `"load","smoke"`, 1),
 		`"workflow_name":"dispatch"`, `"workflow_name":"screen_test_dispatch"`,
 		`"invocations":[{}]`, `"invocations":[{},{}]`,
 	).Replace(spec)

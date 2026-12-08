@@ -391,7 +391,7 @@ func specRetestManualReset(t *testing.T, env *TestEnvironment, domain string, no
 	if _, err := pipeline.ResetPipelineTests(specSimTenantContext(t), env.Pool, specRetestOperatorCreatedBy, pipeline.ResetPipelineTestsArgs{
 		Scope:                   pipeline.TouchlessPipelineScope(),
 		Phase:                   pipeline.PhaseMNST,
-		Tests:                   []pipeline.ResetTest{{ScriptName: specSimNodeSuiteScript, WorkflowName: specSimMNST.workflow}},
+		Tests:                   []pipeline.Validator{{ScriptName: specSimNodeSuiteScript, WorkflowName: specSimMNST.workflow}},
 		DomainName:              domain,
 		DatacenterNodeIDs:       nodes,
 		DatacenterNodeHostnames: hostnames,

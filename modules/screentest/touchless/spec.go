@@ -86,7 +86,7 @@ func PipelinePhaseChain(raw map[string]any) ([]PhaseSuites, error) {
 		}
 		part := PhaseSuites{Phase: phase.Name}
 		for _, suite := range phase.Suites {
-			part.Suites = append(part.Suites, SuiteWorkflow{Name: suite.SuiteName, ScriptName: suite.ScriptName, WorkflowName: suite.WorkflowName, EvidencePhaseName: suite.evidencePhaseName()})
+			part.Suites = append(part.Suites, SuiteWorkflow{Name: suite.SuiteName, ScriptName: suite.ScriptName, WorkflowName: suite.WorkflowName, EvidencePhaseName: recordedPhaseName(phase.Name, suite)})
 		}
 		phases = append(phases, part)
 	}

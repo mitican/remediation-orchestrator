@@ -574,7 +574,7 @@ func resetSpecSingleResTest(t *testing.T, env *TestEnvironment, phase pipeline.P
 		pipeline.ResetPipelineTestsArgs{
 			Scope:                   pipeline.TouchlessPipelineScope(),
 			Phase:                   phase,
-			Tests:                   []pipeline.ResetTest{{ScriptName: test.script, WorkflowName: test.workflow}},
+			Tests:                   []pipeline.Validator{{ScriptName: test.script, WorkflowName: test.workflow}},
 			DomainName:              "nvl72rack1",
 			DatacenterNodeIDs:       nodes,
 			DatacenterNodeHostnames: hostnames,

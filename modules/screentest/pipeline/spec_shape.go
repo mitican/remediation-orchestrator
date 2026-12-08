@@ -28,6 +28,7 @@ func registeredPhaseShapes(encoded []byte) (map[PhaseType]registeredPhaseShape, 
 	var spec struct {
 		Phases []struct {
 			Name   string
+			Suite  string
 			Suites []string
 			OnPass struct{ To string } `json:"on_pass"`
 		}
@@ -52,7 +53,11 @@ func registeredPhaseShapes(encoded []byte) (map[PhaseType]registeredPhaseShape, 
 	phases := make(map[PhaseType]registeredPhaseShape, len(spec.Phases))
 	for _, phase := range spec.Phases {
 		shape := registeredPhaseShape{next: NormalizePhaseToken(phase.OnPass.To)}
-		for _, name := range phase.Suites {
+		names := phase.Suites
+		if phase.Suite != "" {
+			names = []string{phase.Suite}
+		}
+		for _, name := range names {
 			v, ok := suites[strings.TrimSpace(name)]
 			if !ok {
 				return nil, fmt.Errorf("phase %s references unknown suite %q", phase.Name, name)
