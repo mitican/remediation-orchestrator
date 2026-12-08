@@ -667,12 +667,14 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	}
 	tenantManager := tenantmanager.NewTenantManager(tenantStore, tmOpts...)
 
+	cachedRuntimeBuilder := moduleloader.NewCachedRuntimeBuilder(logger, tenantWorkflowExecutor)
+
 	tenantRuntimeBuilder := func(ctx context.Context, tenantID string) (*scriptrt.Runtime, error) {
 		cfg, fetchErr := tenantManager.GetDynamicConfig(ctx, tenantID)
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		return moduleloader.ConstructRuntimeFromTOML(logger, cfg, tenantWorkflowExecutor)
+		return cachedRuntimeBuilder(cfg)
 	}
 	maestro.SetTenantRuntimeBuilder(tenantRuntimeBuilder)
 	pgxStore.SetTenantRuntimeBuilder(tenantRuntimeBuilder)
@@ -704,7 +706,7 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		tenantRT, constructErr := moduleloader.ConstructRuntimeFromTOML(logger, snap.ConfigTOML, tenantWorkflowExecutor)
+		tenantRT, constructErr := cachedRuntimeBuilder(snap.ConfigTOML)
 		if constructErr != nil {
 			return nil, fmt.Errorf("%w: %w", core.ErrRequestedConfigVersionCannotLoadScript, constructErr)
 		}
@@ -783,23 +785,20 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		return fmt.Errorf("failed to generate module docs: %w", err)
 	}
 
-	scriptRuntimeBuilder := func(cfg string) (*scriptrt.Runtime, error) {
-		return moduleloader.ConstructRuntimeFromTOML(logger, cfg, tenantWorkflowExecutor)
-	}
 	scriptServer, err := scriptserver.NewScriptServer(
 		logger,
 		modulesConfig.WorkflowLogsBaseURL,
 		modulesConfig.TemporalUIBaseURL,
 		maestro,
 		dynamicConfigFetcher,
-		scriptRuntimeBuilder,
+		cachedRuntimeBuilder,
 	)
 	if err != nil {
 		return err
 	}
 
 	// Initialize script indexer (always enabled)
-	scriptindexer.New(ctx, pgxStore, pgxStore.Pool(), c, rt, logger, scriptindexer.DefaultConfig(), temporalWorker, authMux, tenantWorkflowExecutor, scriptRuntimeBuilder)
+	scriptindexer.New(ctx, pgxStore, pgxStore.Pool(), c, rt, logger, scriptindexer.DefaultConfig(), temporalWorker, authMux, tenantWorkflowExecutor, cachedRuntimeBuilder)
 
 	// Initialize temporal workflow indexer
 	err = temporalindexer.SetupTemporalWorkflowIndexer(ctx, pgxStore, pgxStore.Pool(), c, temporalindexer.DefaultConfig(),
@@ -809,9 +808,7 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		return fmt.Errorf("failed to setup temporal workflow indexer: %w", err)
 	}
 
-	replServer := replserver.NewREPLServer(temporalWorker, rt, maestroConfig.RequireUIAuth, pgxStore, func(c string) (*scriptrt.Runtime, error) {
-		return moduleloader.ConstructRuntimeFromTOML(logger, c, tenantWorkflowExecutor)
-	}, tenantWorkflowExecutor)
+	replServer := replserver.NewREPLServer(temporalWorker, rt, maestroConfig.RequireUIAuth, pgxStore, cachedRuntimeBuilder, tenantWorkflowExecutor)
 	docsRuntimeBuilder := newDocsRuntimeBuilder(
 		maestroConfig.EnableDynamicModules,
 		rt,

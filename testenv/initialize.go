@@ -271,12 +271,14 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	}
 	env.TenantManager = tenantmanager.NewTenantManager(env.TenantStore, tmOpts...)
 
+	cachedRuntimeBuilder := moduleloader.NewCachedRuntimeBuilder(env.logger, env.TenantWorkflowExecutor, dynamicDefinitionOptions...)
+
 	tenantRuntimeBuilder := func(ctx context.Context, tenantID string) (*scriptrt.Runtime, error) {
 		snapshot, fetchErr := env.TenantManager.GetDynamicConfigSnapshot(ctx, tenantID)
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		return moduleloader.ConstructRuntimeFromTOML(env.logger, snapshot.ConfigTOML, env.TenantWorkflowExecutor, dynamicDefinitionOptions...)
+		return cachedRuntimeBuilder(snapshot.ConfigTOML)
 	}
 	maestro.SetTenantRuntimeBuilder(tenantRuntimeBuilder)
 	if pgxStore != nil {
@@ -287,7 +289,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		return moduleloader.ConstructRuntimeFromTOML(env.logger, snapshot.ConfigTOML, env.TenantWorkflowExecutor, dynamicDefinitionOptions...)
+		return cachedRuntimeBuilder(snapshot.ConfigTOML)
 	})
 
 	// Set up dynamic module loading for the script server and workflow runtime.
@@ -308,9 +310,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 			}
 			return snapshot.ConfigTOML, nil
 		}
-		runtimeBuilder = func(cfg string) (*scriptrt.Runtime, error) {
-			return moduleloader.ConstructRuntimeFromTOML(env.logger, cfg, env.TenantWorkflowExecutor, dynamicDefinitionOptions...)
-		}
+		runtimeBuilder = cachedRuntimeBuilder
 		env.runtimeBuilder = runtimeBuilder
 	}
 
@@ -331,7 +331,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	// Match production route availability; bundle releases require the PostgreSQL store.
 	if pgxStore != nil {
 		bundleRuntimeBuilder := func(_ context.Context, _ uuid.UUID, configTOML string) (*scriptrt.Runtime, error) {
-			return moduleloader.ConstructRuntimeFromTOML(env.logger, configTOML, env.TenantWorkflowExecutor, dynamicDefinitionOptions...)
+			return cachedRuntimeBuilder(configTOML)
 		}
 		scriptbundleapi.NewServer(
 			env.logger,
