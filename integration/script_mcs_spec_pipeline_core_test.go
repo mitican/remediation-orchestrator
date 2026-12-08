@@ -70,7 +70,7 @@ def build_spec(stagger_seconds):
             {
                 "name": "SNST",
                 "role": "screening",
-                "suites": ["snst"],
+                "suite": "snst",
                 "grouping": {"unit": "node"},
                 "launch": {"unit": "domain", "mode": "available"},
                 "min_nodes": 1,
@@ -82,7 +82,7 @@ def build_spec(stagger_seconds):
             {
                 "name": "MNST",
                 "role": "screening",
-                "suites": ["mnst"],
+                "suite": "mnst",
                 "grouping": {"unit": "domain"},
                 "launch": {"unit": "domain", "mode": "all_or_nothing"},
                 "min_nodes": 4,
@@ -93,7 +93,7 @@ def build_spec(stagger_seconds):
             {
                 "name": "MRST",
                 "role": "multirack",
-                "suites": ["mrst"],
+                "suite": "mrst",
                 "grouping": {"unit": "domain"},
                 "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},
                 "min_nodes": 4,
@@ -104,7 +104,7 @@ def build_spec(stagger_seconds):
             {
                 "name": "WLST",
                 "role": "multirack",
-                "suites": ["wlst"],
+                "suite": "wlst",
                 "grouping": {"unit": "domain"},
                 "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},
                 "min_nodes": 4,
@@ -1423,7 +1423,7 @@ func specLateDomainSpec(mnstMinNodes int) string {
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 1,
@@ -1434,7 +1434,7 @@ func specLateDomainSpec(mnstMinNodes int) string {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing"},
             "min_nodes": %d,
@@ -1464,7 +1464,7 @@ const specLateBSpec = `{
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 1,
@@ -1475,7 +1475,7 @@ const specLateBSpec = `{
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing"},
             "min_nodes": 3,

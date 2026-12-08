@@ -135,7 +135,7 @@ func nvl72Phases(t *testing.T) []phaseSpec {
 	return parseAllPhases(t, []map[string]any{
 		{
 			"name": "snst", "role": "screening",
-			"suites":          []any{"snst"},
+			"suite":           "snst",
 			"grouping":        map[string]any{"unit": "node"},
 			"launch":          map[string]any{"unit": "domain", "mode": "available"},
 			"stagger_seconds": 180,
@@ -145,7 +145,7 @@ func nvl72Phases(t *testing.T) []phaseSpec {
 		},
 		{
 			"name": "mnst", "role": "screening",
-			"suites":          []any{"mnst"},
+			"suite":           "mnst",
 			"launch":          map[string]any{"unit": "domain", "mode": "all_or_nothing"},
 			"min_nodes":       12,
 			"stagger_seconds": 180,
@@ -154,7 +154,7 @@ func nvl72Phases(t *testing.T) []phaseSpec {
 		},
 		{
 			"name": "mrst", "role": "multi_rack",
-			"suites":          []any{"mrst"},
+			"suite":           "mrst",
 			"launch":          map[string]any{"unit": "domain", "mode": "all_or_nothing", "combine": 2},
 			"min_nodes":       12,
 			"stagger_seconds": 180,
@@ -163,7 +163,7 @@ func nvl72Phases(t *testing.T) []phaseSpec {
 		},
 		{
 			"name": "wlst", "role": "multi_rack",
-			"suites":          []any{"wlst"},
+			"suite":           "wlst",
 			"launch":          map[string]any{"unit": "domain", "mode": "all_or_nothing", "combine": 2},
 			"min_nodes":       12,
 			"stagger_seconds": 180,

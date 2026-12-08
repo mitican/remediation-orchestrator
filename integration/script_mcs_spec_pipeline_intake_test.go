@@ -54,7 +54,7 @@ SPEC = {
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 1,
@@ -65,7 +65,7 @@ SPEC = {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": %q},
             "min_nodes": %d,

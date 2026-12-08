@@ -56,7 +56,7 @@ SPEC = {
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "domain"},
             "min_nodes": %d,
             "max_test_runs": 1,
@@ -67,7 +67,7 @@ SPEC = {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "min_nodes": %d,
             "max_test_runs": %d,
@@ -78,7 +78,7 @@ SPEC = {
         {
             "name": "MRST",
             "role": "multirack",
-            "suites": ["mrst"],
+            "suite": "mrst",
             "grouping": {"unit": "domain"},
             "min_nodes": %d,
             "max_test_runs": 3,
@@ -1153,7 +1153,7 @@ SPEC = {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "min_nodes": 1,
             "max_test_runs": 2,

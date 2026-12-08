@@ -32,13 +32,13 @@ func engineTwoPhaseDict() map[string]any {
 		"phases": []any{
 			map[string]any{
 				"name": "SNST", "role": "screening",
-				"suites": []any{"snst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"suite": "snst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "history"},
 				"on_fail": map[string]any{"node": map[string]any{"to_role": "breakfix", "on_return": "credit"}},
 			},
 			map[string]any{
 				"name": "MNST", "role": "screening",
-				"suites": []any{"mnst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"suite": "mnst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
 			},
 		},
@@ -465,13 +465,13 @@ func TestSelectReadyHoldsGroupOnWalkOwedOccupant(t *testing.T) {
 		},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "screening", "suites": []any{"snst"},
+				"name": "SNST", "role": "screening", "suite": "snst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "WLST", "via": "move"},
 			},
 			map[string]any{
-				"name": "WLST", "role": "multirack", "suites": []any{"wlst"},
+				"name": "WLST", "role": "multirack", "suite": "wlst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "multirack"},
@@ -517,13 +517,13 @@ func TestAbsentMembersFindsWalkOwedOccupant(t *testing.T) {
 		},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "screening", "suites": []any{"snst"},
+				"name": "SNST", "role": "screening", "suite": "snst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "WLST", "via": "move"},
 			},
 			map[string]any{
-				"name": "WLST", "role": "multirack", "suites": []any{"wlst"},
+				"name": "WLST", "role": "multirack", "suite": "wlst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "multirack"},
@@ -579,13 +579,13 @@ func TestSelectReadyAbsentCanceledPeerRaisesOnlyReview(t *testing.T) {
 		},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "screening", "suites": []any{"snst"},
+				"name": "SNST", "role": "screening", "suite": "snst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 			},
 			map[string]any{
-				"name": "MNST", "role": "multirack", "suites": []any{"mnst"},
+				"name": "MNST", "role": "multirack", "suite": "mnst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
@@ -646,13 +646,13 @@ func TestSelectReadyGraduatedRunOnlyPeersFileUnderTheirDomain(t *testing.T) {
 		},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "screening", "suites": []any{"snst"}, "grouping": map[string]any{"unit": "domain"},
+				"name": "SNST", "role": "screening", "suite": "snst", "grouping": map[string]any{"unit": "domain"},
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 1, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 			},
 			map[string]any{
-				"name": "MNST", "role": "multirack", "suites": []any{"mnst"}, "grouping": map[string]any{"unit": "domain"},
+				"name": "MNST", "role": "multirack", "suite": "mnst", "grouping": map[string]any{"unit": "domain"},
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 3, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
@@ -695,7 +695,7 @@ func singleResDict() map[string]any {
 	}
 	phase := func(name, next string, minNodes, maxRuns int) map[string]any {
 		out := map[string]any{
-			"name": name, "role": "screening", "suites": []any{strings.ToLower(name)},
+			"name": name, "role": "screening", "suite": strings.ToLower(name),
 			"grouping": map[string]any{"unit": "domain"}, "launch": map[string]any{"unit": "domain", "mode": "available"},
 			"min_nodes": minNodes, "max_test_runs": maxRuns,
 			"on_pass": map[string]any{"to": next, "via": "history"},
@@ -793,15 +793,15 @@ func TestSelectReadyParkUpstreamSilencesEveryBlockedPhase(t *testing.T) {
 		"suites":      map[string]any{"a": suiteDict("a"), "b": suiteDict("b"), "c": suiteDict("c")},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "r1", "suites": []any{"a"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"name": "SNST", "role": "r1", "suite": "a", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 			},
 			map[string]any{
-				"name": "MNST", "role": "r2", "suites": []any{"b"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"name": "MNST", "role": "r2", "suite": "b", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "WLST", "via": "move"},
 			},
 			map[string]any{
-				"name": "WLST", "role": "r3", "suites": []any{"c"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 3, "max_test_runs": 2,
+				"name": "WLST", "role": "r3", "suite": "c", "launch": map[string]any{"unit": "domain"}, "min_nodes": 3, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
 			},
 		},
@@ -842,13 +842,13 @@ func TestSelectReadyStrandedRelaunchDoesNotBlockPeersDownstream(t *testing.T) {
 		},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "screening", "suites": []any{"snst"},
+				"name": "SNST", "role": "screening", "suite": "snst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 			},
 			map[string]any{
-				"name": "MNST", "role": "multirack", "suites": []any{"mnst"},
+				"name": "MNST", "role": "multirack", "suite": "mnst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
@@ -893,13 +893,13 @@ func TestSelectReadyStrandedMemberIsStrandedInEitherRole(t *testing.T) {
 		},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "screening", "suites": []any{"snst"},
+				"name": "SNST", "role": "screening", "suite": "snst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 			},
 			map[string]any{
-				"name": "MNST", "role": "multirack", "suites": []any{"mnst"},
+				"name": "MNST", "role": "multirack", "suite": "mnst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
@@ -978,13 +978,13 @@ func TestSelectReadyFailingInTheSameRunIsNotStranded(t *testing.T) {
 		},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "screening", "suites": []any{"snst"},
+				"name": "SNST", "role": "screening", "suite": "snst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 			},
 			map[string]any{
-				"name": "MNST", "role": "multirack", "suites": []any{"mnst"},
+				"name": "MNST", "role": "multirack", "suite": "mnst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
@@ -1034,13 +1034,13 @@ func TestSelectReadyPeersPastFilesLocatedNomineeByItsPlace(t *testing.T) {
 		},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "screening", "suites": []any{"snst"},
+				"name": "SNST", "role": "screening", "suite": "snst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 			},
 			map[string]any{
-				"name": "MNST", "role": "multirack", "suites": []any{"mnst"},
+				"name": "MNST", "role": "multirack", "suite": "mnst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
@@ -1107,15 +1107,15 @@ func TestSelectReadyStrandedAcrossThreePhasesPostsOneReviewOnly(t *testing.T) {
 		},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "r1", "suites": []any{"a"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"name": "SNST", "role": "r1", "suite": "a", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 			},
 			map[string]any{
-				"name": "MNST", "role": "r2", "suites": []any{"b"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"name": "MNST", "role": "r2", "suite": "b", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "WLST", "via": "move"},
 			},
 			map[string]any{
-				"name": "WLST", "role": "r3", "suites": []any{"c"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"name": "WLST", "role": "r3", "suite": "c", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
 			},
 		},
@@ -1170,11 +1170,11 @@ func TestSelectReadyFreshPassClearsStrandedReview(t *testing.T) {
 		},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "r1", "suites": []any{"a"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"name": "SNST", "role": "r1", "suite": "a", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 			},
 			map[string]any{
-				"name": "MNST", "role": "r2", "suites": []any{"b"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"name": "MNST", "role": "r2", "suite": "b", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
 			},
 		},
@@ -1234,11 +1234,11 @@ func newStrandedTwoDomainFixture(t *testing.T) (*fakeCluster, *Module, *pipeline
 		},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "r1", "suites": []any{"a"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"name": "SNST", "role": "r1", "suite": "a", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 			},
 			map[string]any{
-				"name": "MNST", "role": "r2", "suites": []any{"b"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"name": "MNST", "role": "r2", "suite": "b", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
 			},
 		},
@@ -1331,12 +1331,12 @@ func TestSelectReadyNodeGroupedPrerequisiteRelaunchStillHoldsMNST(t *testing.T) 
 		},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "screening", "suites": []any{"snst"},
+				"name": "SNST", "role": "screening", "suite": "snst",
 				"grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "min_nodes": 1, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 			},
 			map[string]any{
-				"name": "MNST", "role": "multirack", "suites": []any{"mnst"},
+				"name": "MNST", "role": "multirack", "suite": "mnst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
@@ -1546,18 +1546,18 @@ func TestSelectReadyClearsAnUpstreamComingGroupsStandingShortfall(t *testing.T) 
 		"phases": []any{
 			map[string]any{
 				"name": "SNST", "role": "screening",
-				"suites": []any{"snst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"suite": "snst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "history"},
 				"on_fail": map[string]any{"node": map[string]any{"to_role": "breakfix", "on_return": "credit"}},
 			},
 			map[string]any{
 				"name": "MNST", "role": "screening",
-				"suites": []any{"mnst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"suite": "mnst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "WLST", "via": "history"},
 			},
 			map[string]any{
 				"name": "WLST", "role": "screening",
-				"suites": []any{"wlst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"suite": "wlst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
 			},
 		},
@@ -2551,12 +2551,12 @@ func TestSelectReadyDrainedParkStillRaisesOneReview(t *testing.T) {
 		},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "screening", "suites": []any{"snst"},
+				"name": "SNST", "role": "screening", "suite": "snst",
 				"grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "min_nodes": 1, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 			},
 			map[string]any{
-				"name": "MNST", "role": "multirack", "suites": []any{"mnst"},
+				"name": "MNST", "role": "multirack", "suite": "mnst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
@@ -2697,15 +2697,15 @@ func TestSelectReadyStrandedAtAnyDepthKeepsLaterPhasesSilent(t *testing.T) {
 				},
 				"phases": []any{
 					map[string]any{
-						"name": "SNST", "role": "r1", "suites": []any{"a"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 3, "max_test_runs": 2,
+						"name": "SNST", "role": "r1", "suite": "a", "launch": map[string]any{"unit": "domain"}, "min_nodes": 3, "max_test_runs": 2,
 						"on_pass": map[string]any{"to": "MNST", "via": "move"},
 					},
 					map[string]any{
-						"name": "MNST", "role": "r2", "suites": []any{"b"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 3, "max_test_runs": 2,
+						"name": "MNST", "role": "r2", "suite": "b", "launch": map[string]any{"unit": "domain"}, "min_nodes": 3, "max_test_runs": 2,
 						"on_pass": map[string]any{"to": "WLST", "via": "move"},
 					},
 					map[string]any{
-						"name": "WLST", "role": "r3", "suites": []any{"c"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 3, "max_test_runs": 2,
+						"name": "WLST", "role": "r3", "suite": "c", "launch": map[string]any{"unit": "domain"}, "min_nodes": 3, "max_test_runs": 2,
 						"on_pass": map[string]any{"to_role": "healthy"},
 					},
 				},

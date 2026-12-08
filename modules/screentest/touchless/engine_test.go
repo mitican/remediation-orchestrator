@@ -53,7 +53,7 @@ func engineRootDict() map[string]any {
 		"phases": []any{
 			map[string]any{
 				"name": "SNST", "role": "screening",
-				"suites": []any{"snst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"suite": "snst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "screening"},
 				"on_fail": map[string]any{"node": map[string]any{"to_role": "breakfix"}},
 			},
@@ -223,7 +223,7 @@ func TestResolveSpecParsesTheSpec(t *testing.T) {
 	// a spec a script rewrote a phase's suite reference into gibberish is
 	// still a parse-time refusal, not an identity one
 	broken := engineRootDict()
-	broken["phases"].([]any)[0].(map[string]any)["suites"] = []any{"no_such_suite"}
+	broken["phases"].([]any)[0].(map[string]any)["suite"] = "no_such_suite"
 	if _, err := module.resolveSpec(broken); err == nil || !strings.Contains(err.Error(), "NO_SUCH_SUITE") {
 		t.Errorf("unresolvable suite reference = %v, want a parse-time refusal naming it", err)
 	}
@@ -245,18 +245,18 @@ func engineThreePhaseDict() map[string]any {
 		"phases": []any{
 			map[string]any{
 				"name": "SNST", "role": "screening",
-				"suites": []any{"snst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"suite": "snst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "history"},
 				"on_fail": map[string]any{"node": map[string]any{"to_role": "breakfix", "on_return": "credit"}},
 			},
 			map[string]any{
 				"name": "MNST", "role": "screening",
-				"suites": []any{"mnst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"suite": "mnst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "WLST", "via": "history"},
 			},
 			map[string]any{
 				"name": "WLST", "role": "screening",
-				"suites": []any{"wlst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 1,
+				"suite": "wlst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 1,
 				"on_pass": map[string]any{"to_role": "healthy"},
 			},
 		},

@@ -113,7 +113,7 @@ const specSnstDomainSpec = `{
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 1,
@@ -124,7 +124,7 @@ const specSnstDomainSpec = `{
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 4,
@@ -442,7 +442,7 @@ const specSnstDomainCapTwoSpec = `{
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 4,

@@ -57,7 +57,7 @@ SPEC = {
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 1,
@@ -69,7 +69,7 @@ SPEC = {
         {
             "name": "FAST_IN_RACK",
             "role": "screening",
-            "suites": ["fast_in_rack"],
+            "suite": "fast_in_rack",
             "grouping": {"unit": "rack"},
             "launch": {"unit": "rack", "mode": "all_or_nothing"},
             "min_nodes": __RACK_MIN__,
@@ -81,7 +81,7 @@ SPEC = {
         {
             "name": "FAST_IN_DOMAIN",
             "role": "screening",
-            "suites": ["fast_in_domain"],
+            "suite": "fast_in_domain",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing"},
             "min_nodes": __DOMAIN_MIN__,
@@ -93,7 +93,7 @@ SPEC = {
         {
             "name": "FAST_CROSS_DOMAIN",
             "role": "screening",
-            "suites": ["fast_cross_domain"],
+            "suite": "fast_cross_domain",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},
             "min_nodes": __DOMAIN_MIN__,
@@ -105,7 +105,7 @@ SPEC = {
         {
             "name": "WLST",
             "role": "screening",
-            "suites": ["wlst"],
+            "suite": "wlst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},
             "min_nodes": __DOMAIN_MIN__,

@@ -215,18 +215,18 @@ func TestParsePipelineSpecRetestScopeIgnoresEarlierPhases(t *testing.T) {
 	raw["bindings"] = testBindings([]string{"screening"}, []string{"breakfix", "healthy"})
 	raw["phases"] = []any{
 		map[string]any{
-			"name": "SNST", "role": "screening", "suites": []any{"snst"},
+			"name": "SNST", "role": "screening", "suite": "snst",
 			"grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "min_nodes": 1, "max_test_runs": 1,
 			"on_pass": map[string]any{"to": "MNST", "via": "history"},
 		},
 		map[string]any{
-			"name": "MNST", "role": "screening", "suites": []any{"mnst"},
+			"name": "MNST", "role": "screening", "suite": "mnst",
 			"grouping": map[string]any{"unit": "domain"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 1,
 			"on_pass": map[string]any{"to": "WLST", "via": "history"},
 			"on_fail": map[string]any{"node": map[string]any{"to_role": "breakfix", "on_return": "retest_phase"}},
 		},
 		map[string]any{
-			"name": "WLST", "role": "screening", "suites": []any{"wlst"},
+			"name": "WLST", "role": "screening", "suite": "wlst",
 			"grouping": map[string]any{"unit": "domain"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 1,
 			"on_pass": map[string]any{"to_role": "healthy"},
 		},

@@ -307,16 +307,16 @@ func memberStateSpec(t *testing.T) *pipelineSpec {
 		"suites":      map[string]any{"a": suiteDict("a"), "b": suiteDict("b"), "c": suiteDict("c")},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "r1", "suites": []any{"a"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"name": "SNST", "role": "r1", "suite": "a", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 				"on_fail": map[string]any{"node": map[string]any{"to_role": "breakfix", "on_return": "retest_phase"}},
 			},
 			map[string]any{
-				"name": "MNST", "role": "r2", "suites": []any{"b"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"name": "MNST", "role": "r2", "suite": "b", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "WLST", "via": "move"},
 			},
 			map[string]any{
-				"name": "WLST", "role": "r3", "suites": []any{"c"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"name": "WLST", "role": "r3", "suite": "c", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
 				"on_fail": map[string]any{"node": map[string]any{"to_role": "quarantine"}},
 			},

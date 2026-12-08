@@ -36,7 +36,7 @@ SPEC = {
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 1,
@@ -48,7 +48,7 @@ SPEC = {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing"},
             "min_nodes": 12,
@@ -246,7 +246,7 @@ SPEC = {
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 1,
@@ -258,7 +258,7 @@ SPEC = {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing"},
             "min_nodes": 12,
@@ -269,7 +269,7 @@ SPEC = {
         {
             "name": "MRST",
             "role": "screening",
-            "suites": ["mrst"],
+            "suite": "mrst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},
             "min_nodes": 12,
@@ -280,7 +280,7 @@ SPEC = {
         {
             "name": "WLST",
             "role": "screening",
-            "suites": ["wlst"],
+            "suite": "wlst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},
             "min_nodes": 12,
@@ -497,7 +497,7 @@ SPEC = {
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "node", "mode": "available"},
             "min_nodes": 1,
@@ -508,7 +508,7 @@ SPEC = {
         {
             "name": "FAST_IN_RACK",
             "role": "screening",
-            "suites": ["fast_in_rack"],
+            "suite": "fast_in_rack",
             "grouping": {"unit": "rack"},
             "launch": {"unit": "rack", "mode": "available"},
             "min_nodes": 2,
@@ -519,7 +519,7 @@ SPEC = {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 4,

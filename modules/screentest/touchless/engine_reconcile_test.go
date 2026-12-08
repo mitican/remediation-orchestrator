@@ -33,13 +33,13 @@ func twoRoleDict() map[string]any {
 		"phases": []any{
 			map[string]any{
 				"name": "SNST", "role": "snst_role",
-				"suites": []any{"snst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"suite": "snst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 				"on_fail": map[string]any{"node": map[string]any{"to_role": "breakfix", "on_return": "credit"}},
 			},
 			map[string]any{
 				"name": "MNST", "role": "mnst_role",
-				"suites": []any{"mnst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"suite": "mnst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
 			},
 		},
@@ -293,18 +293,18 @@ func threeRoleDict() map[string]any {
 		"phases": []any{
 			map[string]any{
 				"name": "SNST", "role": "snst_role",
-				"suites": []any{"snst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
+				"suite": "snst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 				"on_fail": map[string]any{"node": map[string]any{"to_role": "breakfix", "on_return": "credit"}},
 			},
 			map[string]any{
 				"name": "MNST", "role": "mnst_role",
-				"suites": []any{"mnst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
+				"suite": "mnst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "WLST", "via": "move"},
 			},
 			map[string]any{
 				"name": "WLST", "role": "wlst_role",
-				"suites": []any{"wlst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
+				"suite": "wlst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
 			},
 		},
@@ -396,12 +396,12 @@ func TestExecuteTestRoundsExcludesOnlyAtTheOwedPhase(t *testing.T) {
 		"phases": []any{
 			map[string]any{
 				"name": "MRST", "role": "screening",
-				"suites": []any{"mrst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
+				"suite": "mrst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "WLST", "via": "history"},
 			},
 			map[string]any{
 				"name": "WLST", "role": "screening",
-				"suites": []any{"wlst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
+				"suite": "wlst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
 			},
 		},
@@ -450,13 +450,13 @@ func TestStrayPassDeferredCountsPeersOutsideTheRoleCensus(t *testing.T) {
 		},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "screening", "suites": []any{"snst"},
+				"name": "SNST", "role": "screening", "suite": "snst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "move"},
 			},
 			map[string]any{
-				"name": "MNST", "role": "multirack", "suites": []any{"mnst"},
+				"name": "MNST", "role": "multirack", "suite": "mnst",
 				"launch":    map[string]any{"unit": "domain"},
 				"min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
@@ -590,13 +590,13 @@ func overdueGroupDict() map[string]any {
 		"phases": []any{
 			map[string]any{
 				"name": "MNST", "role": "multinode",
-				"suites": []any{"mnst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
+				"suite": "mnst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "WLST", "via": "move"},
 				"on_fail": map[string]any{"node": map[string]any{"to_role": "breakfix", "on_return": "credit"}},
 			},
 			map[string]any{
 				"name": "WLST", "role": "workload",
-				"suites": []any{"wlst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 1,
+				"suite": "wlst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 1,
 				"on_pass": map[string]any{"to_role": "healthy"},
 			},
 		},

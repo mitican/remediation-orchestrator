@@ -135,7 +135,7 @@ func TestAssembleSlurmWrappedPipelineWiresSpecBindings(t *testing.T) {
 		"phases": []any{
 			map[string]any{
 				"name": "SNST", "role": "screening",
-				"suites": []any{"snst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2,
+				"suite": "snst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2,
 				"on_pass": map[string]any{"to_role": "screening"},
 			},
 		},

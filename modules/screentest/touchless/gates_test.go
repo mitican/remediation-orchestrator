@@ -1818,12 +1818,12 @@ func TestSelectReadyWrittenOffMemberInASharedRoleNeverHolds(t *testing.T) {
 		},
 		"phases": []any{
 			map[string]any{
-				"name": "SNST", "role": "screening", "suites": []any{"a"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"name": "SNST", "role": "screening", "suite": "a", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "history"},
 				"on_fail": map[string]any{"node": map[string]any{"to_role": "quarantine"}},
 			},
 			map[string]any{
-				"name": "MNST", "role": "screening", "suites": []any{"b"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
+				"name": "MNST", "role": "screening", "suite": "b", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
 			},
 		},

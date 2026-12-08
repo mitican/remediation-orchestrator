@@ -37,7 +37,7 @@ SPEC = {
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain"},
             "min_nodes": 2,
@@ -48,7 +48,7 @@ SPEC = {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain"},
             "min_nodes": 2,
@@ -58,7 +58,7 @@ SPEC = {
         {
             "name": "MRST",
             "role": "multirack",
-            "suites": ["mrst"],
+            "suite": "mrst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "combine": 2},
             "min_nodes": 2,
@@ -68,7 +68,7 @@ SPEC = {
         {
             "name": "WLST",
             "role": "multirack",
-            "suites": ["wlst"],
+            "suite": "wlst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain"},
             "min_nodes": 2,
@@ -396,13 +396,13 @@ SPEC = {
     },
     "phases": [
         {
-            "name": "SNST", "role": "screening", "suites": ["snst"],
+            "name": "SNST", "role": "screening", "suite": "snst",
             "grouping": {"unit": "domain"}, "launch": {"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
             "on_fail": {"node": {"to_role": "breakfix", "on_return": "credit"}},
             "on_pass": {"to": "MNST", "via": "history"},
         },
         {
-            "name": "MNST", "role": "screening", "suites": ["mnst"],
+            "name": "MNST", "role": "screening", "suite": "mnst",
             "grouping": {"unit": "domain"}, "launch": {"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
             "on_pass": {"to_role": "screening"},
         },

@@ -145,9 +145,7 @@ loads.
   `tags`, `invocations`). Every declared suite must be named by a phase, and
   no suite runs at two phases.
 - `suite` (on a phase): the name of the one suite the phase runs, a
-  non-empty string. A phase may instead carry the older `suites` list, which
-  still loads for existing specs only with exactly one suite name; a phase
-  carrying both `suite` and `suites`, or neither, is refused. Several tests
+  non-empty string; a phase without `suite` is refused. Several tests
   on one validator are one dispatch suite's `invocations`, and different
   validators are separate phases. Suite keys and the phases' references to
   them are trimmed and upper-cased like phase names, so `"snst"` and

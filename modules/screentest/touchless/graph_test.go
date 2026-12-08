@@ -208,8 +208,8 @@ func TestPhaseGraphOnProductionShapes(t *testing.T) {
 
 	t.Run("mechanism contradicting the roles is rejected", func(t *testing.T) {
 		phases := parseAllPhases(t, []map[string]any{
-			{"name": "mnst", "role": "screening", "suites": []any{"mnst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 12, "on_pass": map[string]any{"to": "mrst", "via": "history"}, "on_fail": breakfix},
-			{"name": "mrst", "role": "multi_rack", "suites": []any{"mrst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 24, "on_pass": map[string]any{"to_role": "healthy"}},
+			{"name": "mnst", "role": "screening", "suite": "mnst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 12, "on_pass": map[string]any{"to": "mrst", "via": "history"}, "on_fail": breakfix},
+			{"name": "mrst", "role": "multi_rack", "suite": "mrst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 24, "on_pass": map[string]any{"to_role": "healthy"}},
 		})
 		resolved, err := resolveNextPhaseRoles(phases)
 		if err != nil {
@@ -223,8 +223,8 @@ func TestPhaseGraphOnProductionShapes(t *testing.T) {
 
 	t.Run("cycle through the whole pipeline is rejected", func(t *testing.T) {
 		phases := parseAllPhases(t, []map[string]any{
-			{"name": "snst", "role": "screening", "suites": []any{"snst"}, "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_pass": map[string]any{"to": "mnst", "via": "history"}},
-			{"name": "mnst", "role": "screening", "suites": []any{"mnst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 12, "on_pass": map[string]any{"to": "snst", "via": "history"}},
+			{"name": "snst", "role": "screening", "suite": "snst", "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_pass": map[string]any{"to": "mnst", "via": "history"}},
+			{"name": "mnst", "role": "screening", "suite": "mnst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 12, "on_pass": map[string]any{"to": "snst", "via": "history"}},
 		})
 		if _, err := invertEdges(phases); err == nil || !strings.Contains(err.Error(), "cycle") {
 			t.Errorf("two-phase loop = %v, want a cycle error", err)

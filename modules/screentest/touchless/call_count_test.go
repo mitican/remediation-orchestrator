@@ -37,19 +37,19 @@ func multiPhaseRootDict() map[string]any {
 		"phases": []any{
 			map[string]any{
 				"name": "SNST", "role": "screening",
-				"suites": []any{"snst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
+				"suite": "snst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "history"},
 				"on_fail": map[string]any{"node": map[string]any{"to_role": "breakfix", "on_return": "credit"}},
 			},
 			map[string]any{
 				"name": "MNST", "role": "screening",
-				"suites": []any{"mnst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
+				"suite": "mnst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MRST", "via": "move"},
 				"on_fail": map[string]any{"node": map[string]any{"to_role": "breakfix", "on_return": "credit"}},
 			},
 			map[string]any{
 				"name": "MRST", "role": "multirack",
-				"suites": []any{"mrst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
+				"suite": "mrst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
 			},
 		},

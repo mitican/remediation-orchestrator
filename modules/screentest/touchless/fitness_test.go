@@ -135,7 +135,7 @@ func TestParsePhaseSpecRefusesAMisplacedFitnessPolicy(t *testing.T) {
 	terminal := func(edit func(phase, onPass map[string]any)) map[string]any {
 		onPass := map[string]any{"to_role": "healthy", "fitness_policy": map[string]any{"policy_id": "domain.screen", "policy_version": "v1"}}
 		phase := map[string]any{
-			"name": "MNST", "role": "screening", "suites": []any{"mnst"},
+			"name": "MNST", "role": "screening", "suite": "mnst",
 			"launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 			"on_pass": onPass,
 		}

@@ -124,7 +124,7 @@ const specSingleResSpecTemplate = `{
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 1,
@@ -134,7 +134,7 @@ const specSingleResSpecTemplate = `{
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing"},
             "min_nodes": 4,
@@ -144,7 +144,7 @@ const specSingleResSpecTemplate = `{
         {
             "name": "MRST",
             "role": "screening",
-            "suites": ["mrst"],
+            "suite": "mrst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},
             "min_nodes": 4,
@@ -154,7 +154,7 @@ const specSingleResSpecTemplate = `{
         {
             "name": "WLST",
             "role": "screening",
-            "suites": ["wlst"],
+            "suite": "wlst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},
             "min_nodes": 4,
@@ -518,7 +518,7 @@ const specStraySpecTemplate = `{
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "domain", "mode": "available"},
             "max_test_runs": 1,
@@ -527,7 +527,7 @@ const specStraySpecTemplate = `{
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 4,
@@ -537,7 +537,7 @@ const specStraySpecTemplate = `{
         {
             "name": "WLST",
             "role": "multirack",
-            "suites": ["wlst"],
+            "suite": "wlst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 4,

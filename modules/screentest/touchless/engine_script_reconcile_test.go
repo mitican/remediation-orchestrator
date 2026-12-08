@@ -29,12 +29,12 @@ SPEC = {
     "hold_policy": {"breakfix": {"wait_seconds": 3600}},
     "suites": {"snst": {"script_name": "st", "workflow_name": "snst"}, "mnst": {"script_name": "st", "workflow_name": "mnst"}},
     "phases": [{
-        "name": "SNST", "role": "screening", "suites": ["snst"],
+        "name": "SNST", "role": "screening", "suite": "snst",
         "grouping": {"unit": "domain"}, "launch": {"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
         "on_fail": {"node": {"to_role": "breakfix", "on_return": "credit"}},
         "on_pass": {"to": "MNST", "via": "history"},
     }, {
-        "name": "MNST", "role": "screening", "suites": ["mnst"],
+        "name": "MNST", "role": "screening", "suite": "mnst",
         "grouping": {"unit": "domain"}, "launch": {"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
         "on_pass": {"to_role": "healthy"},
     }],

@@ -287,7 +287,7 @@ func TestDecodeSpecPhasesAgreesWithTheParser(t *testing.T) {
 	// grouping "" leaves the key out, and next "" makes the phase terminal
 	phase := func(name, grouping, launch, next string, minNodes int) map[string]any {
 		out := map[string]any{
-			"name": name, "role": "screening", "suites": []any{strings.ToLower(strings.TrimSpace(name))},
+			"name": name, "role": "screening", "suite": strings.ToLower(strings.TrimSpace(name)),
 			"launch": map[string]any{"unit": launch}, "min_nodes": minNodes, "max_test_runs": 1,
 			"on_pass": map[string]any{"to_role": "screening"},
 		}
@@ -303,7 +303,7 @@ func TestDecodeSpecPhasesAgreesWithTheParser(t *testing.T) {
 		suites := map[string]any{}
 		raw := make([]any, 0, len(phases))
 		for _, p := range phases {
-			suite := p["suites"].([]any)[0].(string)
+			suite := p["suite"].(string)
 			suites[suite] = map[string]any{"script_name": "st", "workflow_name": suite}
 			raw = append(raw, p)
 		}

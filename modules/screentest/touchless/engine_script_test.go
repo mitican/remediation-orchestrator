@@ -31,7 +31,7 @@ SPEC = {
     "phases": [{
         "name": "SNST",
         "role": "screening",
-        "suites": ["snst"],
+        "suite": "snst",
         "grouping": {"unit": "domain"},
         "launch": {"unit": "domain"},
         "min_nodes": 2,
@@ -236,7 +236,7 @@ SPEC = {
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain"},
             "min_nodes": 2,
@@ -247,7 +247,7 @@ SPEC = {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain"},
             "min_nodes": 2,
@@ -257,7 +257,7 @@ SPEC = {
         {
             "name": "WLST",
             "role": "multirack",
-            "suites": ["wlst"],
+            "suite": "wlst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain"},
             "min_nodes": 2,
