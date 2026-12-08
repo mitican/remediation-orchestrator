@@ -215,6 +215,9 @@ type SpecPhase struct {
 	// Dispatch marks a dispatch suite. Its runs record Name as their phase
 	// name, so dispatch phases sharing a validator read apart; any other
 	// suite's runs record none
+	//
+	// TODO: delete once every pipeline is dispatch and no page reads a run
+	// recorded without a phase name; every run is then keyed by its phase
 	Dispatch bool
 }
 
