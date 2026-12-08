@@ -21,7 +21,8 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
-// Each case has its own tenant so it can reuse pipeline names in the shared database.
+// registryFixture is one tenant in the file's shared database, so parallel
+// tests stay isolated without a database each
 type registryFixture struct {
 	pool   *pgxpool.Pool
 	tenant string
@@ -115,7 +116,6 @@ func TestPipelineRegistry(t *testing.T) {
 		"first tick records both rows":                       testRegisterPipelineFirstTickRecordsBothRows,
 		"unchanged retick is a no-op":                        testRegisterPipelineUnchangedRetickIsANoOp,
 		"records each spec it ticks with":                    testRegisterPipelineRecordsEachSpecItTicksWith,
-		"concurrent registrations must agree on shape":       testConcurrentSpecRegistration,
 		"updates a renamed pipeline":                         testRegisterPipelineUpdatesARenamedPipeline,
 		"refuses a name another pipeline holds":              testRegisterPipelineRefusesANameAnotherPipelineHolds,
 		"retry succeeds once the holder renames":             testRegisterPipelineRetrySucceedsOnceTheHolderRenames,
@@ -128,13 +128,23 @@ func TestPipelineRegistry(t *testing.T) {
 		"failed registry read is not a validation error":     testFailedRegistryReadIsNotAValidationError,
 		"threshold override phases come from the spec":       testThresholdOverridePhasesComeFromTheSpec,
 		"threshold override dangles against the active spec": testThresholdOverrideDanglesAgainstTheActiveSpec,
-		"looks up the registered spec by name":               testRegisteredSpecByName,
-		"phase reset retries changed registration":           testPhaseResetRetriesChangedRegistration,
 	} {
+		name, test := name, test
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			test(t, newRegistryFixture(t, pool))
 		})
 	}
+
+	t.Run("concurrent registrations must agree on shape", func(t *testing.T) {
+		testConcurrentSpecRegistration(t, newRegistryFixture(t, pool))
+	})
+	t.Run("looks up the registered spec by name", func(t *testing.T) {
+		testRegisteredSpecByName(t, newRegistryFixture(t, pool))
+	})
+	t.Run("phase reset retries changed registration", func(t *testing.T) {
+		testPhaseResetRetriesChangedRegistration(t, newRegistryFixture(t, pool))
+	})
 }
 
 func testRegisterPipelineFirstTickRecordsBothRows(t *testing.T, f *registryFixture) {
