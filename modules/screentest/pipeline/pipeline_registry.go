@@ -340,6 +340,9 @@ func suiteDispatches(invocations json.RawMessage) (bool, error) {
 
 // phaseSuiteReference is the one suite a phase names, from suite or from the
 // older one-element suites list, as the parser reads it
+//
+// TODO: delete the suites form here together with the parser's, once no
+// deployed or registered spec uses it
 func phaseSuiteReference(suite, suites json.RawMessage) (string, error) {
 	var reference string
 	switch {
