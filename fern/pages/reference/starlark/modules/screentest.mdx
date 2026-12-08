@@ -807,7 +807,7 @@ Resets progress for the selected hosts from the specified phase onward in one tr
 <StarlarkParams label="Parameters">
 <StarlarkParam name="pipeline_name" type="string">Name of the registered pipeline.</StarlarkParam>
 <StarlarkParam name="phase" type="string">First phase to repeat. Earlier phases retain their progress.</StarlarkParam>
-<StarlarkParam name="nodes" type="string">Slurm hostlist selecting the exact hosts to reset.</StarlarkParam>
+<StarlarkParam name="nodes" type="string">Exact, case-sensitive hostnames to reset. Accepts comma-separated names and Slurm-style ranges, e.g. fabric002-R\[01-02\]-T\[01-04\].</StarlarkParam>
 <StarlarkParam name="allow_cross_domain" type="bool" optional>Allow selected hosts to span topology domains. Defaults to false.</StarlarkParam>
 </StarlarkParams>
 

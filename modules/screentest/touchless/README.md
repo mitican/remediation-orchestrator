@@ -558,7 +558,12 @@ route) when they judge.
 
 `screentest.pipeline_reset_from_phase("my_pipeline", "MNST", "node[01-04],node09")`
 resets progress for those five hosts from MNST onward, including MNST itself and every successor
-in the registered spec. The reset uses the active script version's newest spec.
+in the registered spec. Hostnames must match the spelling and case in topology and the
+node registry. If your Kubernetes deployment uses a label for the hostname, pass its
+value. The Slurm-style range `fabric002-R[01-02]-T[01-04]` selects four hosts in
+each of two racks on either platform.
+
+The reset uses the active script version's newest spec.
 Until that version registers one, it uses the pipeline's most recently recorded spec.
 By default all selected hosts must belong to one topology domain. Pass
 `allow_cross_domain=True` to reset the listed hosts across domains in one transaction.
