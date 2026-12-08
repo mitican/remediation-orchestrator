@@ -9,11 +9,53 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/neilotoole/slogt"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
+
+func TestStatusPageCloneLinks(t *testing.T) {
+	m := &Module{pool: dbtest.NewMaestroTestDB(t), logger: slogt.New(t)}
+	const workflowID = "wf-clone-source"
+	for _, tc := range []struct {
+		name, tenantID, wantSuffix string
+	}{
+		{"selected tenant", "tenant-a", "&tenant=tenant-a"},
+		{"no tenant selected", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			if tc.tenantID != "" {
+				ctx = tenant.NewContext(ctx, &tenant.TenantContext{TenantID: tc.tenantID, SelectedTenants: []uuid.UUID{uuid.New()}})
+			}
+			if err := Insert(ctx, m.pool, &ScreenTestRun{WorkflowID: workflowID, RunID: uuid.NewString(), NodeSelection: &NodeSelectionConfig{}, SieveConfig: &SieveConfig{}}); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/screen-test/status/"+workflowID, nil)
+			req.SetPathValue("workflowID", workflowID)
+			rec := httptest.NewRecorder()
+			m.handleScreenTestStatus(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+			}
+			page := parseReportHTML(t, rec.Body.String())
+			for includeNodes, label := range map[string]string{
+				"true":  "Clone with node configuration",
+				"false": "Clone without node configuration",
+			} {
+				href := "/screen-test/new/clone/" + workflowID + "?includeNodes=" + includeNodes + tc.wantSuffix
+				link := reportElement(t, page, "href", href)
+				if link.Data != "a" || reportText(link) != label {
+					t.Errorf("href %q belongs to <%s> %q, want anchor %q", href, link.Data, reportText(link), label)
+				}
+			}
+		})
+	}
+}
 
 func TestArtifactNotFoundResponseFormats(t *testing.T) {
 	m := &Module{

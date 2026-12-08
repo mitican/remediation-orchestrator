@@ -157,10 +157,10 @@
     >
         <nve-menu>
             <nve-menu-item>
-                <a href="/screen-test/new/clone/{{.WorkflowID}}?includeNodes=true"> <nve-icon name="clipboard"></nve-icon>Clone with node configuration </a>
+                <a href="{{.CloneWithNodesHref}}"> <nve-icon name="clipboard"></nve-icon>Clone with node configuration </a>
             </nve-menu-item>
             <nve-menu-item>
-                <a href="/screen-test/new/clone/{{.WorkflowID}}?includeNodes=false"> <nve-icon name="copy"></nve-icon>Clone without node configuration </a>
+                <a href="{{.CloneWithoutNodesHref}}"> <nve-icon name="copy"></nve-icon>Clone without node configuration </a>
             </nve-menu-item>
         </nve-menu>
     </nve-dropdown>

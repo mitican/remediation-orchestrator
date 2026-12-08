@@ -1467,9 +1467,12 @@ func (m *Module) handleScreenTestStatus(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Return data to template
+	tenantID := tenant.IdentifierFromContext(ctx)
 	data := htmlutil.MapPage{
 		"Title":                   "Screen Test Workflow Status",
 		"WorkflowID":              workflowID,
+		"CloneWithNodesHref":      cloneRunHref(workflowID, true, tenantID),
+		"CloneWithoutNodesHref":   cloneRunHref(workflowID, false, tenantID),
 		"RunID":                   runID,
 		"OrchStatus":              orchStatus,
 		"WfArgs":                  *screenTestRun.toScreenTestOptions(),
