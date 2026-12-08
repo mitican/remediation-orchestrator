@@ -556,7 +556,7 @@ route) when they judge.
 
 ## Resetting from a phase
 
-`screentest.pipeline_reset_from_phase("my_pipeline", "node[01-04],node09", phase="MNST")`
+`screentest.pipeline_reset_from_phase("my_pipeline", "MNST", "node[01-04],node09")`
 resets progress for those five hosts from MNST onward, including MNST itself and every successor
 in the registered spec. The reset uses the active script version's newest spec.
 Until that version registers one, it uses the pipeline's most recently recorded spec.

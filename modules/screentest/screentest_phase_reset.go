@@ -61,7 +61,7 @@ func resetPhasesFromSpec(raw map[string]any, target pipeline.PhaseType) ([]pipel
 // explicit selection must either resolve in full or fail before any writes.
 var emptyHostlistElement = regexp.MustCompile(`(^|,|\[)\s*(,|\]|$)`)
 
-func (m *Module) resetDomainFromPhase(ctx workflow.Context, name, nodes, phase string, allowCrossDomain bool) (map[string]any, error) {
+func (m *Module) resetDomainFromPhase(ctx workflow.Context, name, phase, nodes string, allowCrossDomain bool) (map[string]any, error) {
 	targetPhase := pipeline.NormalizePhaseToken(phase)
 	if strings.TrimSpace(name) == "" || targetPhase == "" {
 		return nil, fmt.Errorf("pipeline_name and phase are required")
