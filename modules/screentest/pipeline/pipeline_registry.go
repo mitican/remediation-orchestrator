@@ -208,19 +208,14 @@ type SpecPhase struct {
 	Name PhaseType
 	// ScopeLevel is the level an override on this phase is filed at
 	ScopeLevel ScopeLevel
-	// Runs identify the screen test runs this phase's suites record, so a
-	// results page files a run under the phase that ran it
-	Runs []SpecRun
-}
-
-// SpecRun is how screen test history tells one suite's runs apart
-type SpecRun struct {
-	// TestKind is the suite's workflow_name in the form history records it
+	// TestKind is the workflow of the one suite the phase runs, in the form
+	// history records it, so a results page files a run under the phase that
+	// ran it
 	TestKind string
-	// PhaseName is the suite's name for a dispatch suite, whose runs record
-	// it as their phase name. It is empty for any other suite, whose runs
-	// record no phase name of the spec's, so the test kind alone tells them apart
-	PhaseName string
+	// Dispatch marks a dispatch suite. Its runs record Name as their phase
+	// name, so dispatch phases sharing a validator read apart; any other
+	// suite's runs record none
+	Dispatch bool
 }
 
 // specPhases reads scope's phases from the spec the tenant's active script
@@ -259,7 +254,9 @@ func specPhases(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope Pipe
 
 // DecodeSpecPhases reads the phases out of a spec as EncodeSpec recorded it.
 // The store cannot import the spec's parser, so this reads only the keys it
-// needs, the way the parser reads them
+// needs, the way the parser reads them. A phase whose suite it cannot resolve
+// is an error rather than a phase with no runs, since every page would then
+// file that phase's runs nowhere without saying why
 func DecodeSpecPhases(encoded []byte) ([]SpecPhase, error) {
 	var spec struct {
 		Suites map[string]struct {
@@ -271,38 +268,75 @@ func DecodeSpecPhases(encoded []byte) ([]SpecPhase, error) {
 			Grouping struct {
 				Unit string `json:"unit"`
 			} `json:"grouping"`
-			Suites []string `json:"suites"`
+			Suite  json.RawMessage `json:"suite"`
+			Suites json.RawMessage `json:"suites"`
 		} `json:"phases"`
 	}
 	if err := json.Unmarshal(encoded, &spec); err != nil {
 		return nil, err
 	}
-	// the parser trims suite keys and the phases' references to them
-	suites := make(map[string]SpecRun, len(spec.Suites))
-	for name, suite := range spec.Suites {
-		name = strings.TrimSpace(name)
-		run := SpecRun{TestKind: testnames.NormalizeTestWorkflowName(strings.TrimSpace(suite.WorkflowName))}
-		if len(suite.Invocations) > 0 {
-			run.PhaseName = name
+	// the parser matches suite keys and the phases' references to them
+	// trimmed and case-insensitively, the way it reads phase names
+	suites := make(map[PhaseType]SpecPhase, len(spec.Suites))
+	for key, suite := range spec.Suites {
+		normalized := NormalizePhaseToken(key)
+		if _, ok := suites[normalized]; ok {
+			return nil, fmt.Errorf("spec declares suite %q twice", normalized)
 		}
-		suites[name] = run
+		suites[normalized] = SpecPhase{
+			TestKind: testnames.NormalizeTestWorkflowName(strings.TrimSpace(suite.WorkflowName)),
+			Dispatch: len(suite.Invocations) > 0,
+		}
 	}
 	phases := make([]SpecPhase, 0, len(spec.Phases))
-	for _, phase := range spec.Phases {
+	for _, raw := range spec.Phases {
+		name := NormalizePhaseToken(raw.Name)
+		reference, err := phaseSuiteReference(raw.Suite, raw.Suites)
+		if err != nil {
+			return nil, fmt.Errorf("phase %s %w", name, err)
+		}
+		phase, ok := suites[NormalizePhaseToken(reference)]
+		if !ok {
+			return nil, fmt.Errorf("phase %s names suite %q, which the spec does not declare", name, reference)
+		}
+		phase.Name = name
 		// an override files at the rack for a rack-grouped phase, else at the domain, the parser's default when the unit is absent
-		level := ScopeLevelDomain
-		if ScopeLevel(phase.Grouping.Unit) == ScopeLevelRack {
-			level = ScopeLevelRack
+		phase.ScopeLevel = ScopeLevelDomain
+		if ScopeLevel(raw.Grouping.Unit) == ScopeLevelRack {
+			phase.ScopeLevel = ScopeLevelRack
 		}
-		var runs []SpecRun
-		for _, name := range phase.Suites {
-			if run, ok := suites[strings.TrimSpace(name)]; ok {
-				runs = append(runs, run)
-			}
-		}
-		phases = append(phases, SpecPhase{Name: NormalizePhaseToken(phase.Name), ScopeLevel: level, Runs: runs})
+		phases = append(phases, phase)
 	}
 	return phases, nil
+}
+
+// phaseSuiteReference is the one suite a phase names, from suite or from the
+// older one-element suites list, as the parser reads it
+func phaseSuiteReference(suite, suites json.RawMessage) (string, error) {
+	var reference string
+	switch {
+	case suite != nil && suites != nil:
+		return "", errors.New("declares both suite and suites")
+	case suite != nil:
+		if err := json.Unmarshal(suite, &reference); err != nil {
+			return "", fmt.Errorf("suite: %w", err)
+		}
+	case suites != nil:
+		var references []string
+		if err := json.Unmarshal(suites, &references); err != nil {
+			return "", fmt.Errorf("suites: %w", err)
+		}
+		if len(references) > 1 {
+			return "", fmt.Errorf("declares %d suites %v; a phase runs exactly one suite", len(references), references)
+		}
+		if len(references) == 1 {
+			reference = references[0]
+		}
+	}
+	if reference = strings.TrimSpace(reference); reference == "" {
+		return "", errors.New("names no suite")
+	}
+	return reference, nil
 }
 
 // specPhaseLevel is phase's scope level in scope's spec; the error names the

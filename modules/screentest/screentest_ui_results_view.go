@@ -116,7 +116,15 @@ type viewPhases struct {
 	columns []domainSummaryPhaseColumn
 	// runPhases is the spec phase each run the selected pipeline's suites
 	// record lands in. It is nil only in the manual view, which has no spec
-	runPhases map[pipeline.SpecRun]pipeline.PhaseType
+	runPhases map[specRunKey]pipeline.PhaseType
+}
+
+// specRunKey is how history tells one phase's runs apart: by test kind, and
+// for a dispatch phase by the phase name its runs record, which is that
+// phase's name
+type specRunKey struct {
+	testKind  string
+	phaseName pipeline.PhaseType
 }
 
 // selectedSpecPhases reads the selected pipeline's registered spec: its phases
@@ -140,13 +148,15 @@ func (m *Module) selectedSpecPhases(ctx context.Context, view screenTestResultsV
 func specViewPhases(phases []pipeline.SpecPhase) viewPhases {
 	result := viewPhases{
 		columns:   make([]domainSummaryPhaseColumn, len(phases)),
-		runPhases: make(map[pipeline.SpecRun]pipeline.PhaseType),
+		runPhases: make(map[specRunKey]pipeline.PhaseType),
 	}
 	for i, phase := range phases {
 		result.columns[i] = newPhaseColumn(phase.Name)
-		for _, run := range phase.Runs {
-			result.runPhases[run] = phase.Name
+		key := specRunKey{testKind: phase.TestKind}
+		if phase.Dispatch {
+			key.phaseName = phase.Name
 		}
+		result.runPhases[key] = phase.Name
 	}
 	return result
 }
@@ -170,15 +180,17 @@ func (m *Module) domainSummaryPhases(ctx context.Context, view screenTestResults
 // files a run only under the spec phase whose suite records it, as the engine
 // counts only its current suites' runs; a run the spec does not name lands in
 // no column. The manual view has no spec, so a run lands under the phase name
-// it recorded, and a run that recorded none lands in no column
+// it recorded, and a run that recorded none lands in no column. A recorded
+// phase name is normalised like the spec's phase names before it is matched,
+// so a run that recorded it in another case still lands in its phase
 func (p viewPhases) phaseForRun(testKind, phaseName string) pipeline.PhaseType {
 	if p.runPhases == nil {
 		return pipeline.PhaseType(phaseName)
 	}
-	if phase, ok := p.runPhases[pipeline.SpecRun{TestKind: testKind, PhaseName: phaseName}]; ok {
+	if phase, ok := p.runPhases[specRunKey{testKind: testKind, phaseName: pipeline.NormalizePhaseToken(phaseName)}]; ok {
 		return phase
 	}
-	return p.runPhases[pipeline.SpecRun{TestKind: testKind}]
+	return p.runPhases[specRunKey{testKind: testKind}]
 }
 
 // screenTestResultsViewFromRequest resolves the request's view, answering the

@@ -17,8 +17,8 @@ import (
 )
 
 // SeedRegisteredPipeline registers scope the way a tick does, with a spec named
-// name grouping each phase at its scope level and running a suite per run, so
-// the store answers for scope as for a ticking pipeline
+// name grouping each phase at its scope level and running the phase's suite,
+// so the store answers for scope as for a ticking pipeline
 func SeedRegisteredPipeline(t testing.TB, ctx context.Context, pool *pgxpool.Pool, scope pipeline.PipelineScope, name string, phases []pipeline.SpecPhase) {
 	t.Helper()
 	tenantUUID := tenantcontext.ResolveUUIDFromContext(ctx)
@@ -35,19 +35,12 @@ func SeedRegisteredPipeline(t testing.TB, ctx context.Context, pool *pgxpool.Poo
 	rawPhases := make([]any, 0, len(phases))
 	suites := map[string]any{}
 	for _, phase := range phases {
-		suiteNames := make([]any, 0, len(phase.Runs))
-		for _, run := range phase.Runs {
-			// a dispatch suite is named by the phase name its runs record; no
-			// other suite's name is recorded, so its test kind serves
-			suiteName, suite := run.TestKind, map[string]any{"script_name": "screen.star", "workflow_name": run.TestKind}
-			if run.PhaseName != "" {
-				suiteName = run.PhaseName
-				suite["invocations"] = []any{map[string]any{"test_entry_point": map[string]any{"reference": run.PhaseName, "test_type": "smoke"}}}
-			}
-			suites[suiteName] = suite
-			suiteNames = append(suiteNames, suiteName)
+		suite := map[string]any{"script_name": "screen.star", "workflow_name": phase.TestKind}
+		if phase.Dispatch {
+			suite["invocations"] = []any{map[string]any{"test_entry_point": map[string]any{"reference": string(phase.Name), "test_type": "smoke"}}}
 		}
-		rawPhases = append(rawPhases, map[string]any{"name": string(phase.Name), "grouping": map[string]any{"unit": string(phase.ScopeLevel)}, "suites": suiteNames})
+		suites[string(phase.Name)] = suite
+		rawPhases = append(rawPhases, map[string]any{"name": string(phase.Name), "grouping": map[string]any{"unit": string(phase.ScopeLevel)}, "suite": string(phase.Name)})
 	}
 	spec, err := pipeline.EncodeSpec(map[string]any{"name": name, "suites": suites, "phases": rawPhases})
 	if err != nil {

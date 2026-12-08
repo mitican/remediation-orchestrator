@@ -559,12 +559,12 @@ func TestGetDomainsSummaryData(t *testing.T) {
 	insert(t, "n4", "screen_test_screentest_sequence", "Housekeeping", history.EventTypeFailed, now.Add(-30*time.Minute), 10)
 	// dom3 left the topology; history for either host keeps the whole domain
 	// visible, including the other host's much older failure.
-	insert(t, "n5", "screen_test_workload_screen_test_example_a_only", "", history.EventTypePassed, now.Add(-24*time.Hour), 11)
-	insert(t, "n6", "screen_test_workload_screen_test_example_a_only", "", history.EventTypeFailed, now.Add(-oldDepartedHistoryAge), 12)
+	insert(t, "n5", "screen_test_wlst_phase", "", history.EventTypePassed, now.Add(-24*time.Hour), 11)
+	insert(t, "n6", "screen_test_wlst_phase", "", history.EventTypeFailed, now.Add(-oldDepartedHistoryAge), 12)
 	// dom4 also left, and its only history is months old. On a validation
 	// cluster most domains look like this once their racks rotate out, and
 	// they must stay on the page.
-	insert(t, "n7", "screen_test_workload_screen_test_example_a_only", "", history.EventTypePassed, now.Add(-oldDepartedHistoryAge), 13)
+	insert(t, "n7", "screen_test_wlst_phase", "", history.EventTypePassed, now.Add(-oldDepartedHistoryAge), 13)
 	// mgmt1 is outside the rack naming scheme; its recent history must be
 	// skipped without erroring or adding a row.
 	insert(t, "mgmt1", "screen_test_snst_phase", "", history.EventTypePassed, now.Add(-24*time.Hour), 14)
@@ -1601,9 +1601,6 @@ func TestRollUpDomainProdReadiness(t *testing.T) {
 func TestResultsViewFilesRunsUnderTheSelectedSpecsPhase(t *testing.T) {
 	t.Parallel()
 
-	runs := func(kind string) []pipeline.SpecRun {
-		return []pipeline.SpecRun{{TestKind: kind}}
-	}
 	pipelineView := func(phases ...pipeline.SpecPhase) viewPhases {
 		return specViewPhases(phases)
 	}
@@ -1619,23 +1616,24 @@ func TestResultsViewFilesRunsUnderTheSelectedSpecsPhase(t *testing.T) {
 		dispatch  = "screen_test_dispatch"
 	)
 	standard := pipelineView(
-		pipeline.SpecPhase{Name: pipeline.PhaseSNST, Runs: runs(snst)},
-		pipeline.SpecPhase{Name: pipeline.PhaseMNST, Runs: runs(mnst)},
-		pipeline.SpecPhase{Name: pipeline.PhaseMRST, Runs: runs(mrst)},
-		pipeline.SpecPhase{Name: pipeline.PhaseWLST, Runs: runs(wlst)},
+		pipeline.SpecPhase{Name: pipeline.PhaseSNST, TestKind: snst},
+		pipeline.SpecPhase{Name: pipeline.PhaseMNST, TestKind: mnst},
+		pipeline.SpecPhase{Name: pipeline.PhaseMRST, TestKind: mrst},
+		pipeline.SpecPhase{Name: pipeline.PhaseWLST, TestKind: wlst},
 	)
 	nvl72 := pipelineView(
-		pipeline.SpecPhase{Name: pipeline.PhaseSNST, Runs: runs(snst)},
-		pipeline.SpecPhase{Name: pipeline.PhaseMNST, Runs: runs(fastIn)},
-		pipeline.SpecPhase{Name: pipeline.PhaseMRST, Runs: runs(fastCross)},
+		pipeline.SpecPhase{Name: pipeline.PhaseSNST, TestKind: snst},
+		pipeline.SpecPhase{Name: pipeline.PhaseMNST, TestKind: fastIn},
+		pipeline.SpecPhase{Name: pipeline.PhaseMRST, TestKind: fastCross},
 	)
 	// the same validator runs at a different phase in each spec
-	validatorAtMNST := pipelineView(pipeline.SpecPhase{Name: pipeline.PhaseMNST, Runs: runs(validator)})
-	validatorAtWLST := pipelineView(pipeline.SpecPhase{Name: pipeline.PhaseWLST, Runs: runs(validator)})
-	// dispatch suites on one validator, told apart by the phase name their runs record
+	validatorAtMNST := pipelineView(pipeline.SpecPhase{Name: pipeline.PhaseMNST, TestKind: validator})
+	validatorAtWLST := pipelineView(pipeline.SpecPhase{Name: pipeline.PhaseWLST, TestKind: validator})
+	// dispatch phases on one validator, told apart by the phase name their
+	// runs record, which is their phase's name
 	dispatchSuites := pipelineView(
-		pipeline.SpecPhase{Name: pipeline.PhaseSNST, Runs: []pipeline.SpecRun{{TestKind: dispatch, PhaseName: "snst_smoke"}}},
-		pipeline.SpecPhase{Name: pipeline.PhaseMNST, Runs: []pipeline.SpecRun{{TestKind: dispatch, PhaseName: "mnst_smoke"}}},
+		pipeline.SpecPhase{Name: pipeline.PhaseSNST, TestKind: dispatch, Dispatch: true},
+		pipeline.SpecPhase{Name: pipeline.PhaseMNST, TestKind: dispatch, Dispatch: true},
 	)
 	manual := viewPhases{}
 
@@ -1655,11 +1653,13 @@ func TestResultsViewFilesRunsUnderTheSelectedSpecsPhase(t *testing.T) {
 		{"a non-dispatch run's recorded phase name does not matter", nvl72, fastIn, "FAST_IN_DOMAIN", pipeline.PhaseMNST},
 		{"validator at MNST in one spec", validatorAtMNST, validator, "", pipeline.PhaseMNST},
 		{"same validator at WLST in another", validatorAtWLST, validator, "", pipeline.PhaseWLST},
-		{"dispatch suite at SNST", dispatchSuites, dispatch, "snst_smoke", pipeline.PhaseSNST},
-		{"dispatch suite at MNST", dispatchSuites, dispatch, "mnst_smoke", pipeline.PhaseMNST},
+		{"dispatch suite at SNST", dispatchSuites, dispatch, "SNST", pipeline.PhaseSNST},
+		{"dispatch suite at MNST", dispatchSuites, dispatch, "MNST", pipeline.PhaseMNST},
+		{"a dispatch run's phase name matches in any case", dispatchSuites, dispatch, " mnst ", pipeline.PhaseMNST},
+		{"a dispatch run without a phase name lands in no column", dispatchSuites, dispatch, "", ""},
 		{"a run the spec does not name lands in no column", nvl72, wlst, "", ""},
 		{"a sequence run the spec does not name lands in no column", nvl72, "screen_test_screentest_sequence", "FAST_IN_DOMAIN", ""},
-		{"a dispatch run under a suite the spec does not name lands in no column", dispatchSuites, dispatch, "wlst_smoke", ""},
+		{"a dispatch run under a phase the spec does not name lands in no column", dispatchSuites, dispatch, "WLST", ""},
 		{"manual view files a run under its recorded phase name", manual, fastIn, "snst_phase", "snst_phase"},
 		{"manual view does not normalize a phase name", manual, fastIn, "SNST", "SNST"},
 		{"manual view gives a run without a phase name no column", manual, fastIn, "", ""},

@@ -153,7 +153,7 @@ var (
 func seedTouchlessPipelines(t testing.TB, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
 	phase := func(name pipeline.PhaseType, level pipeline.ScopeLevel, testKind string) pipeline.SpecPhase {
-		return pipeline.SpecPhase{Name: name, ScopeLevel: level, Runs: []pipeline.SpecRun{{TestKind: testKind}}}
+		return pipeline.SpecPhase{Name: name, ScopeLevel: level, TestKind: testKind}
 	}
 	domain := func(name pipeline.PhaseType, testKind string) pipeline.SpecPhase {
 		return phase(name, pipeline.ScopeLevelDomain, testKind)
@@ -162,9 +162,7 @@ func seedTouchlessPipelines(t testing.TB, ctx context.Context, pool *pgxpool.Poo
 		domain(pipeline.PhaseSNST, "screen_test_snst_phase"),
 		domain(pipeline.PhaseMNST, "screen_test_mnst_phase"),
 		domain(pipeline.PhaseMRST, "screen_test_multi_rack_screen_test"),
-		{Name: pipeline.PhaseWLST, ScopeLevel: pipeline.ScopeLevelDomain, Runs: []pipeline.SpecRun{
-			{TestKind: "screen_test_wlst_phase"}, {TestKind: "screen_test_workload_screen_test_example_a_only"},
-		}},
+		domain(pipeline.PhaseWLST, "screen_test_wlst_phase"),
 	})
 	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, specTestScope, specResultsView, []pipeline.SpecPhase{
 		domain(pipeline.PhaseSNST, "screen_test_snst_phase"),

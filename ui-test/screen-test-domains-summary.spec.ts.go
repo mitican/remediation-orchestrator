@@ -276,7 +276,7 @@ nodes_per_rack = 1
 // record, so the pages file the seeded runs under their phases
 var uiTestPipelinePhases = func() map[pipeline.PipelineScope][]pipeline.SpecPhase {
 	phase := func(name pipeline.PhaseType, level pipeline.ScopeLevel, testKind string) pipeline.SpecPhase {
-		return pipeline.SpecPhase{Name: name, ScopeLevel: level, Runs: []pipeline.SpecRun{{TestKind: testKind}}}
+		return pipeline.SpecPhase{Name: name, ScopeLevel: level, TestKind: testKind}
 	}
 	domain := func(name pipeline.PhaseType, testKind string) pipeline.SpecPhase {
 		return phase(name, pipeline.ScopeLevelDomain, testKind)
@@ -326,14 +326,10 @@ func registerUITestPipelines(ctx context.Context, pool *pgxpool.Pool) error {
 		rawPhases := make([]any, 0, len(uiTestPipelinePhases[scope]))
 		suites := map[string]any{}
 		for _, phase := range uiTestPipelinePhases[scope] {
-			// each seeded run records no phase name, so its suite is a
+			// each seeded run records no phase name, so each phase runs a
 			// workflow suite named by its test kind
-			suiteNames := make([]any, 0, len(phase.Runs))
-			for _, run := range phase.Runs {
-				suites[run.TestKind] = map[string]any{"script_name": "screen.star", "workflow_name": run.TestKind}
-				suiteNames = append(suiteNames, run.TestKind)
-			}
-			rawPhases = append(rawPhases, map[string]any{"name": string(phase.Name), "grouping": map[string]any{"unit": string(phase.ScopeLevel)}, "suites": suiteNames})
+			suites[phase.TestKind] = map[string]any{"script_name": "screen.star", "workflow_name": phase.TestKind}
+			rawPhases = append(rawPhases, map[string]any{"name": string(phase.Name), "grouping": map[string]any{"unit": string(phase.ScopeLevel)}, "suite": phase.TestKind})
 		}
 		name := registered.RunSelectionTags[0]
 		spec, err := pipeline.EncodeSpec(map[string]any{"name": name, "suites": suites, "phases": rawPhases})
