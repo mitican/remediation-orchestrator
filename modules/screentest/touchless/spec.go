@@ -54,10 +54,10 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 	return spec, nil
 }
 
-// PhaseSuites lists the workflows a phase runs in suite declaration order.
+// PhaseSuites describes a phase's suite and the phase name used to match its validator's history.
 type PhaseSuites = pipeline.PhaseSuites
 
-// SuiteWorkflow identifies the workflow and the suite scope used to read its evidence.
+// SuiteWorkflow identifies the workflow a suite runs.
 type SuiteWorkflow = pipeline.SuiteWorkflow
 
 // PipelinePhaseChain follows the passing edges from entry to terminal without

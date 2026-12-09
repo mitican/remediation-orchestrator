@@ -26,14 +26,8 @@ func TestCompareRegisteredSpecs(t *testing.T) {
 	if err := compareRegisteredSpecs([]byte(spec), []byte(equivalent)); err != nil {
 		t.Fatalf("equivalent spec: %v", err)
 	}
-	legacy := strings.NewReplacer(
-		`["smoke"]`, `["smoke","load"]`,
-		`"smoke":`, `"load":{"script_name":"st","workflow_name":"dispatch","invocations":[{}]},"smoke":`,
-	).Replace(spec)
-	if err := compareRegisteredSpecs([]byte(legacy), []byte(spec)); !errors.Is(err, ErrPipelineSpecShape) {
-		t.Fatalf("removed a dispatch suite from a legacy phase: got %v, want a shape conflict", err)
-	}
 	for _, tc := range []struct{ name, candidate, want string }{
+		{"multiple suites", strings.Replace(spec, `["smoke"]`, `["smoke","multi"]`, 1), "phase SNST declares 2 suites"},
 		{"reversed chain", strings.NewReplacer(`"to":"MNST"`, `"to_role":"healthy"`, `"to_role":"healthy"`, `"to":"SNST"`).Replace(spec), "successor"},
 		{"dispatch becomes unscoped", strings.Replace(spec, `,"invocations":[{}]`, "", 1), "phase SNST added validator st/screen_test_dispatch"},
 		{"validator moved", strings.NewReplacer(`["smoke"]`, `["multi"]`, `["multi"]`, `["smoke"]`).Replace(spec), "phase MNST added validator st/screen_test_dispatch in suite MNST"},

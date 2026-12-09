@@ -17,18 +17,18 @@ import (
 // ErrPipelineSpecShape marks an incompatible registration for an existing pipeline.
 var ErrPipelineSpecShape = errors.New("pipeline spec shape changed")
 
-// SuiteWorkflow identifies a suite's workflow and the phase name stored on its evidence.
+// SuiteWorkflow identifies the workflow a suite runs.
 type SuiteWorkflow struct {
-	Name               string
-	ScriptName         string
-	WorkflowName       string
-	ValidatorPhaseName string
+	Name         string
+	ScriptName   string
+	WorkflowName string
 }
 
-// PhaseSuites lists the workflows a phase runs in suite declaration order.
+// PhaseSuites describes a phase's suite and the phase name used to match its validator's history.
 type PhaseSuites struct {
-	Phase  PhaseType
-	Suites []SuiteWorkflow
+	Phase              PhaseType
+	ValidatorPhaseName string
+	Suites             []SuiteWorkflow
 }
 
 // PhaseValidators returns the evidence identities shared by registration checks and phase resets.
@@ -38,7 +38,7 @@ func (p PhaseSuites) PhaseValidators() PhaseValidators {
 		part.Validators = append(part.Validators, Validator{
 			ScriptName:   suite.ScriptName,
 			WorkflowName: testnames.NormalizeTestWorkflowName(suite.WorkflowName),
-			PhaseName:    suite.ValidatorPhaseName,
+			PhaseName:    p.ValidatorPhaseName,
 		})
 	}
 	return part
@@ -52,7 +52,7 @@ func ValidatorPhaseName(phase PhaseType, dispatch bool) string {
 	return ""
 }
 
-// PhaseShape describes the passing edge and the suites a phase runs, in declaration order.
+// PhaseShape describes a phase's suite and its passing edge.
 type PhaseShape struct {
 	PhaseSuites
 	next PhaseType
@@ -92,6 +92,9 @@ func DecodeSpecShape(encoded []byte) (map[PhaseType]PhaseShape, error) {
 		id := NormalizePhaseToken(phase.Name)
 		shape := PhaseShape{PhaseSuites: PhaseSuites{Phase: id}, next: NormalizePhaseToken(phase.OnPass.To)}
 		names := phase.Suites
+		if len(names) > 1 {
+			return nil, fmt.Errorf("%w: phase %s declares %d suites; a phase runs exactly one suite", ErrPipelineSpecShape, id, len(names))
+		}
 		if phase.Suite != "" {
 			names = []string{phase.Suite}
 		}
@@ -101,11 +104,11 @@ func DecodeSpecShape(encoded []byte) (map[PhaseType]PhaseShape, error) {
 			if !ok {
 				return nil, fmt.Errorf("phase %s references unknown suite %q", phase.Name, name)
 			}
+			shape.ValidatorPhaseName = ValidatorPhaseName(id, len(suite.Invocations) != 0)
 			shape.Suites = append(shape.Suites, SuiteWorkflow{
-				Name:               string(key),
-				ScriptName:         strings.TrimSpace(suite.ScriptName),
-				WorkflowName:       strings.TrimSpace(suite.WorkflowName),
-				ValidatorPhaseName: ValidatorPhaseName(id, len(suite.Invocations) != 0),
+				Name:         string(key),
+				ScriptName:   strings.TrimSpace(suite.ScriptName),
+				WorkflowName: strings.TrimSpace(suite.WorkflowName),
 			})
 		}
 		phases[id] = shape
@@ -141,10 +144,6 @@ func compareRegisteredSpecs(previous, candidate []byte) error {
 			if !slices.Contains(currentValidators, v) {
 				return fmt.Errorf("%w: phase %s removed validator %s", ErrPipelineSpecShape, phase, v.label())
 			}
-		}
-		// Legacy phases could run multiple dispatch suites on the same workflow.
-		if len(old.Suites) != len(current.Suites) {
-			return fmt.Errorf("%w: phase %s changed from %d suites to %d", ErrPipelineSpecShape, phase, len(old.Suites), len(current.Suites))
 		}
 		delete(before, phase)
 	}
