@@ -92,7 +92,11 @@ func (c *runtimeCache) get(tenantID, configTOML string) (*scriptrt.Runtime, erro
 
 // NewCachedRuntimeBuilder returns a tenant-keyed runtime builder backed by a
 // bounded LRU cache of wired *scriptrt.Runtime instances keyed by
-// (tenantID, sha256(configTOML)) (default capacity 256).
+// (tenantID, sha256(configTOML)) (default capacity 256). Unlike
+// configRefCache (which keeps one ConfigRef entry per tenant), workflow
+// histories record only ConfigTOML without a ConfigRef and in-flight replays
+// can reference superseded configs, so digest keying lets active and replaying
+// configs coexist without thrashing.
 //
 // Each cache hit returns the shared wired *scriptrt.Runtime directly so
 // cross-module pointers established during LoadAll remain coherent. Two
@@ -101,12 +105,12 @@ func (c *runtimeCache) get(tenantID, configTOML string) (*scriptrt.Runtime, erro
 // never share entries across tenants. Within one tenant and config version,
 // runtime-scoped state such as Starlark metrics.define_* declarations persists
 // until LRU eviction or process restart (matching the default tenant's runtime
-// sharing model, while validation sessions remain isolated). External
-// placeholders ({env:}, {file:}, {jsonfile:}, {jsonfile_as_file:}) and
-// environment fallbacks are resolved once per cache miss and retained until
-// LRU eviction or process restart, so rolling back to a TOML still resident in
-// the LRU reuses its cached entry. Errors are never cached. Builds run outside
-// the cache mutex and concurrent misses for the same key deduplicate on store.
+// sharing model). External placeholders ({env:}, {file:}, {jsonfile:},
+// {jsonfile_as_file:}) and environment fallbacks are resolved once per cache
+// miss and retained until LRU eviction or process restart, so rolling back to
+// a TOML still resident in the LRU reuses its cached entry. Errors are never
+// cached. Builds run outside the cache mutex and concurrent misses for the
+// same key deduplicate on store.
 func NewCachedRuntimeBuilder(
 	logger *slog.Logger,
 	tenantWorkflowExecutor *workflowexec.TenantExecutor,

@@ -248,7 +248,7 @@ func TestRuntimeCacheLRUEvictionAndErrorsNotCached(t *testing.T) {
 		}
 	})
 
-	t.Run("nil tenantWorkflowExecutor returns error without caching", func(t *testing.T) {
+	t.Run("nil tenantWorkflowExecutor returns error", func(t *testing.T) {
 		builder := NewCachedRuntimeBuilder(logger, nil)
 		for i := range 2 {
 			rt, err := builder("t1", `datacenter = "dc-nil"`)

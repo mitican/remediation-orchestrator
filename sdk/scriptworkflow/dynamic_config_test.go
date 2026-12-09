@@ -178,17 +178,20 @@ func TestResolveRuntime_PinnedRefBypassesTenantCache(t *testing.T) {
 				calledCached   bool
 				calledUncached bool
 				gotTenantID    string
+				gotConfig      string
 			)
 			wr := &WorkflowRunner{
 				Runtime:            base,
 				getDynamicConfigFn: temporalutil.NewExecuteActivityFunc("scriptserver", "get_dynamic_config", fetch, temporalutil.DefaultFastTimeout),
 				runtimeBuilder: func(config string) (*scriptrt.Runtime, error) {
 					calledUncached = true
+					gotConfig = config
 					return uncachedRT, nil
 				},
 				tenantRuntimeBuilder: func(tenantID, config string) (*scriptrt.Runtime, error) {
 					calledCached = true
 					gotTenantID = tenantID
+					gotConfig = config
 					return cachedRT, nil
 				},
 			}
@@ -215,67 +218,37 @@ func TestResolveRuntime_PinnedRefBypassesTenantCache(t *testing.T) {
 				t.Fatalf("calledCached=%v calledUncached=%v, want cached=%v uncached=%v",
 					calledCached, calledUncached, tc.wantCached, tc.wantUncached)
 			}
+			if gotConfig != "tenant config" {
+				t.Fatalf("builder config = %q, want %q", gotConfig, "tenant config")
+			}
 			if tc.wantCached && gotTenantID != "tenant-uuid-1" {
 				t.Fatalf("tenantRuntimeBuilder tenantID = %q, want %q", gotTenantID, "tenant-uuid-1")
 			}
 		})
 	}
-
-	t.Run("pinned ConfigRef fails closed when runtimeBuilder is nil", func(t *testing.T) {
-		env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-		base := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules())
-		cachedRT := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules())
-
-		fetch := func(_ context.Context, _ getDynamicConfigArgs) (*getDynamicConfigResult, error) {
-			return &getDynamicConfigResult{ConfigTOML: "draft config"}, nil
-		}
-		env.RegisterActivityWithOptions(fetch, activity.RegisterOptions{Name: "scriptserver/get_dynamic_config"})
-
-		var calledCached bool
-		wr := &WorkflowRunner{
-			Runtime:            base,
-			getDynamicConfigFn: temporalutil.NewExecuteActivityFunc("scriptserver", "get_dynamic_config", fetch, temporalutil.DefaultFastTimeout),
-			tenantRuntimeBuilder: func(_, _ string) (*scriptrt.Runtime, error) {
-				calledCached = true
-				return cachedRT, nil
-			},
-		}
-
-		env.ExecuteWorkflow(func(ctx workflow.Context) error {
-			ctx = tenantcontext.WithTenantUUID(ctx, "tenant-uuid-1")
-			_, _, err := wr.ResolveRuntime(ctx, tenant.ConfigRef{ConfigID: 42, ConfigSHA: "draft-sha"})
-			return err
-		})
-		err := env.GetWorkflowError()
-		if err == nil || !strings.Contains(err.Error(), "pinned config ref requires an uncached runtimeBuilder") {
-			t.Fatalf("ResolveRuntime error = %v, want pinned config ref error", err)
-		}
-		if calledCached {
-			t.Fatal("tenantRuntimeBuilder was called for a pinned ConfigRef when runtimeBuilder was nil")
-		}
-	})
 }
 
-func TestNewWorkflowRunner_WithTenantRuntimeBuilderRequiresRuntimeBuilder(t *testing.T) {
+func TestNewWorkflowRunner_WithTenantRuntimeBuilderValidation(t *testing.T) {
 	base := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules())
 	st := mockstore.NewMockStore(mockstore.MockStoreData{})
+	fetcher := func(_ context.Context, _ string, _ tenant.ConfigRef) (string, error) { return "", nil }
+	uncachedBuilder := func(_ string) (*scriptrt.Runtime, error) { return base, nil }
 	cachedBuilder := func(_, _ string) (*scriptrt.Runtime, error) { return base, nil }
 
-	if _, err := NewWorkflowRunner(base, st, "", worker.NewMockWorker(), nil, nil, WithTenantRuntimeBuilder(cachedBuilder)); err == nil {
+	if _, err := NewWorkflowRunner(base, st, "", worker.NewMockWorker(), fetcher, nil, WithTenantRuntimeBuilder(cachedBuilder)); err == nil {
 		t.Fatal("NewWorkflowRunner with nil runtimeBuilder and WithTenantRuntimeBuilder succeeded, want error")
 	}
-	if _, err := NewWorkflowRunnerForReplayer(base, nil, WithTenantRuntimeBuilder(cachedBuilder)); err == nil {
-		t.Fatal("NewWorkflowRunnerForReplayer with nil runtimeBuilder and WithTenantRuntimeBuilder succeeded, want error")
+	if _, err := NewWorkflowRunner(base, st, "", worker.NewMockWorker(), nil, uncachedBuilder, WithTenantRuntimeBuilder(cachedBuilder)); err == nil {
+		t.Fatal("NewWorkflowRunner with nil dynamicConfigFetcher and WithTenantRuntimeBuilder succeeded, want error")
+	}
+	if _, err := NewWorkflowRunnerForReplayer(base, nil, withRuntimeBuilder(uncachedBuilder), WithTenantRuntimeBuilder(cachedBuilder)); err == nil {
+		t.Fatal("NewWorkflowRunnerForReplayer with WithTenantRuntimeBuilder succeeded, want error")
 	}
 }
 
 type testEnvWorker struct {
 	worker.Worker
 	env *testsuite.TestWorkflowEnvironment
-}
-
-func (w *testEnvWorker) RegisterWorkflow(workflowName string, wf any) {
-	w.env.RegisterWorkflowWithOptions(wf, workflow.RegisterOptions{Name: workflowName})
 }
 
 func (w *testEnvWorker) RegisterActivity(activityName string, act any) {
@@ -338,7 +311,7 @@ func TestGetScriptWorkflowDefinition_WithTenantRuntimeBuilder(t *testing.T) {
 				t.Fatalf("AddNewScript: %v", err)
 			}
 
-			var executed, gotTenantID string
+			var executed, gotTenantID, gotConfig string
 			var calledCached, calledUncached bool
 			baseRT := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules())
 			cachedRT := newProbeRuntime(t, "cached", &executed)
@@ -347,13 +320,15 @@ func TestGetScriptWorkflowDefinition_WithTenantRuntimeBuilder(t *testing.T) {
 			fetcher := func(_ context.Context, _ string, _ tenant.ConfigRef) (string, error) {
 				return "tenant config", nil
 			}
-			uncachedBuilder := func(_ string) (*scriptrt.Runtime, error) {
+			uncachedBuilder := func(config string) (*scriptrt.Runtime, error) {
 				calledUncached = true
+				gotConfig = config
 				return uncachedRT, nil
 			}
-			cachedBuilder := func(tenantID, _ string) (*scriptrt.Runtime, error) {
+			cachedBuilder := func(tenantID, config string) (*scriptrt.Runtime, error) {
 				calledCached = true
 				gotTenantID = tenantID
+				gotConfig = config
 				return cachedRT, nil
 			}
 
@@ -382,6 +357,9 @@ func TestGetScriptWorkflowDefinition_WithTenantRuntimeBuilder(t *testing.T) {
 			if calledCached != tc.wantCached || calledUncached != tc.wantUncached {
 				t.Fatalf("calledCached=%v calledUncached=%v, want cached=%v uncached=%v",
 					calledCached, calledUncached, tc.wantCached, tc.wantUncached)
+			}
+			if gotConfig != "tenant config" {
+				t.Fatalf("builder config = %q, want %q", gotConfig, "tenant config")
 			}
 			if tc.wantCached && gotTenantID != "tenant-uuid-1" {
 				t.Fatalf("tenantRuntimeBuilder tenantID = %q, want %q", gotTenantID, "tenant-uuid-1")

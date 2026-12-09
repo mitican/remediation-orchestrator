@@ -111,28 +111,19 @@ func withRuntimeBuilder(runtimeBuilder RuntimeBuilder) WorkflowRunnerOption {
 
 // WithTenantRuntimeBuilder configures a tenant-keyed runtime builder
 // (typically backed by a bounded LRU cache) used for normal active-config runs
-// (zero ConfigRef). NewWorkflowRunner requires a non-nil runtimeBuilder
-// alongside it so pinned-ref runs (onboarding draft smoke tests) bypass the
-// live cache and never admit one-shot drafts.
+// (zero ConfigRef). NewWorkflowRunner requires both a non-nil runtimeBuilder
+// (used for pinned-ref onboarding draft runs) and a non-nil
+// dynamicConfigFetcher alongside it. NewWorkflowRunnerForReplayer rejects this
+// option so historical replays stay off the live cache.
 func WithTenantRuntimeBuilder(builder TenantRuntimeBuilder) WorkflowRunnerOption {
 	return func(wr *WorkflowRunner) {
 		wr.tenantRuntimeBuilder = builder
 	}
 }
 
-func (wr *WorkflowRunner) hasRuntimeBuilder() bool {
-	return wr.runtimeBuilder != nil || wr.tenantRuntimeBuilder != nil
-}
-
 func (wr *WorkflowRunner) buildRuntime(tenantID string, ref tenant.ConfigRef, configTOML string) (*scriptrt.Runtime, error) {
 	if ref.IsZero() && wr.tenantRuntimeBuilder != nil {
 		return wr.tenantRuntimeBuilder(tenantID, configTOML)
-	}
-	if wr.runtimeBuilder == nil {
-		if !ref.IsZero() {
-			return nil, fmt.Errorf("pinned config ref requires an uncached runtimeBuilder")
-		}
-		return nil, fmt.Errorf("runtimeBuilder is not configured")
 	}
 	return wr.runtimeBuilder(configTOML)
 }
@@ -169,8 +160,13 @@ func NewWorkflowRunner(
 	for _, opt := range opts {
 		opt(wr)
 	}
-	if wr.tenantRuntimeBuilder != nil && wr.runtimeBuilder == nil {
-		return nil, fmt.Errorf("WithTenantRuntimeBuilder requires a non-nil runtimeBuilder")
+	if wr.tenantRuntimeBuilder != nil {
+		if wr.runtimeBuilder == nil {
+			return nil, fmt.Errorf("WithTenantRuntimeBuilder requires a non-nil runtimeBuilder")
+		}
+		if dynamicConfigFetcher == nil {
+			return nil, fmt.Errorf("WithTenantRuntimeBuilder requires a non-nil dynamicConfigFetcher")
+		}
 	}
 
 	// Initialize activities
@@ -218,7 +214,7 @@ func NewWorkflowRunner(
 // to the returned context. Configuration is fetched through an activity so it
 // is recorded in history; callers must version-gate new calls for replay.
 func (wr *WorkflowRunner) ResolveRuntime(ctx workflow.Context, ref tenant.ConfigRef) (workflow.Context, *scriptrt.Runtime, error) {
-	if wr.getDynamicConfigFn == nil || !wr.hasRuntimeBuilder() {
+	if wr.getDynamicConfigFn == nil || wr.runtimeBuilder == nil {
 		return ctx, wr.Runtime, nil
 	}
 	tenantID := tenantcontext.FromWorkflowContext(ctx)
@@ -292,8 +288,8 @@ func NewWorkflowRunnerForReplayer(rt *scriptrt.Runtime, temporalClient client.Cl
 	for _, opt := range opts {
 		opt(wr)
 	}
-	if wr.tenantRuntimeBuilder != nil && wr.runtimeBuilder == nil {
-		return nil, fmt.Errorf("WithTenantRuntimeBuilder requires a non-nil runtimeBuilder")
+	if wr.tenantRuntimeBuilder != nil {
+		return nil, fmt.Errorf("WithTenantRuntimeBuilder is not supported by NewWorkflowRunnerForReplayer")
 	}
 
 	noopMeter := noop.NewMeterProvider().Meter("maestro-script-workflow")
@@ -321,7 +317,7 @@ func NewWorkflowRunnerForReplayer(rt *scriptrt.Runtime, temporalClient client.Cl
 	// Provide a no-op runtime builder so the version-gated dynamic-module-loading
 	// code path executes during replay, matching the original workflow execution.
 	// The actual activity result comes from the replayed history.
-	if !wr.hasRuntimeBuilder() {
+	if wr.runtimeBuilder == nil {
 		wr.runtimeBuilder = func(_ string) (*scriptrt.Runtime, error) {
 			return wr.Runtime, nil
 		}
@@ -510,7 +506,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			// Version-gated to avoid non-determinism for in-flight workflows that
 			// didn't have this code path when they started.
 			runtime := wr.Runtime
-			if wr.getDynamicConfigFn != nil && wr.hasRuntimeBuilder() {
+			if wr.getDynamicConfigFn != nil && wr.runtimeBuilder != nil {
 				if v := workflow.GetVersion(ctx, "dynamic-module-loading", workflow.DefaultVersion, 1); v != workflow.DefaultVersion {
 					tenantID := tenantcontext.FromWorkflowContext(ctx)
 					if tenantID == "" {
