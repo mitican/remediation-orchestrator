@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-import importlib.util
 import subprocess
 import sys
 import tempfile
@@ -15,17 +14,6 @@ if str(RULES_SOURCE_DIR) not in sys.path:
     sys.path.insert(0, str(RULES_SOURCE_DIR))
 
 import rules_generator
-
-
-def _load_generate_rules_module():
-    spec = importlib.util.spec_from_file_location("generate_rules", RULES_SOURCE_DIR / "generate-rules.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-generate_rules = _load_generate_rules_module()
 
 
 DEFAULT_ROOT = """
@@ -221,120 +209,6 @@ class GenerateRulesSyncTest(RulesSyncTestCase):
             self.generator.generate_all(repo_root)
             self.generator.check_all(repo_root)
         finally:
-            temp_dir.cleanup()
-
-    def test_check_allow_staged_and_symlinks(self):
-        with self.assertRaises(SystemExit):
-            generate_rules.parse_args(["--allow-staged"])
-
-        parsed = generate_rules.parse_args(["--check", "--allow-staged"])
-        self.assertTrue(parsed.check)
-        self.assertTrue(parsed.allow_staged)
-
-        temp_dir, repo_root = self.make_repo(
-            {
-                "sample-rule.md": """
-                    ---
-                    description: sample rule
-                    patterns:
-                      - sdk/**/*.go
-                    ---
-                    # Sample Rule v1
-                """,
-            }
-        )
-        outside_dir = tempfile.TemporaryDirectory()
-        try:
-            self.generator.generate_all(repo_root)
-            self.commit_all(repo_root, "baseline")
-
-            # 1. Modified & cleanly staged generated outputs (M ): strict --check fails, --allow-staged passes.
-            (repo_root / ".rules-source" / "sample-rule.md").write_text(
-                textwrap.dedent(
-                    """
-                    ---
-                    description: sample rule
-                    patterns:
-                      - sdk/**/*.go
-                    ---
-                    # Sample Rule v2
-                    """
-                ).strip()
-                + "\n",
-                encoding="utf-8",
-            )
-            self.generator.generate_all(repo_root)
-            self.git(repo_root, "add", "-A")
-
-            with self.assertRaisesRegex(ValueError, "modified generated output"):
-                self.generator.check_all(repo_root)
-            self.generator.check_all(repo_root, allow_staged=True)
-
-            # 2. Newly generated untracked outputs fail --allow-staged without deleting anything, then pass once staged (A ).
-            (repo_root / ".rules-source" / "extra-rule.md").write_text(
-                textwrap.dedent(
-                    """
-                    ---
-                    description: extra rule
-                    patterns:
-                      - modules/**/*.go
-                    ---
-                    # Extra Rule
-                    """
-                ).strip()
-                + "\n",
-                encoding="utf-8",
-            )
-            self.generator.generate_all(repo_root)
-            extra_cursor = repo_root / ".cursor" / "rules" / "extra-rule.mdc"
-            with self.assertRaisesRegex(ValueError, "untracked generated output: .cursor/rules/extra-rule.mdc"):
-                self.generator.check_all(repo_root, allow_staged=True)
-            self.assertTrue(extra_cursor.exists())
-
-            self.git(repo_root, "add", "-A")
-            self.generator.check_all(repo_root, allow_staged=True)
-
-            # 2b. Staged rename of generated output (R ) passes --allow-staged.
-            self.commit_all(repo_root, "with extra rule")
-            (repo_root / ".rules-source" / "extra-rule.md").rename(repo_root / ".rules-source" / "renamed-rule.md")
-            self.generator.generate_all(repo_root)
-            self.git(repo_root, "add", "-A")
-            self.generator.check_all(repo_root, allow_staged=True)
-            self.commit_all(repo_root, "with renamed rule")
-
-            # 3. Staged old content with matching worktree content (MM) fails --allow-staged.
-            cursor_rule = repo_root / ".cursor" / "rules" / "sample-rule.mdc"
-            expected_content = cursor_rule.read_text(encoding="utf-8")
-            cursor_rule.write_text(expected_content + "\n# stale staged\n", encoding="utf-8")
-            self.git(repo_root, "add", ".cursor/rules/sample-rule.mdc")
-            cursor_rule.write_text(expected_content, encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "modified generated output: .cursor/rules/sample-rule.mdc"):
-                self.generator.check_all(repo_root, allow_staged=True)
-            self.git(repo_root, "reset", "-q", "HEAD", "--", ".cursor/rules/sample-rule.mdc")
-            self.git(repo_root, "checkout", "-q", "--", ".cursor/rules/sample-rule.mdc")
-
-            # 4. Stale untracked file in rules directory fails --allow-staged without unlinking it.
-            wip_file = repo_root / ".cursor" / "rules" / "my-wip.mdc"
-            wip_file.write_text("my uncommitted draft\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "stale generated output: .cursor/rules/my-wip.mdc"):
-                self.generator.check_all(repo_root, allow_staged=True)
-            self.assertTrue(wip_file.exists())
-            wip_file.unlink()
-
-            # 5. Symlinked generated output fails even when its target has identical content, leaving target untouched.
-            outside_target = Path(outside_dir.name) / "external.mdc"
-            outside_target.write_text(expected_content, encoding="utf-8")
-            cursor_rule.unlink()
-            cursor_rule.symlink_to(outside_target)
-            self.git(repo_root, "add", ".cursor/rules/sample-rule.mdc")
-
-            with self.assertRaisesRegex(ValueError, "symlinked generated output: .cursor/rules/sample-rule.mdc"):
-                self.generator.check_all(repo_root)
-            with self.assertRaisesRegex(ValueError, "symlinked generated output: .cursor/rules/sample-rule.mdc"):
-                self.generator.check_all(repo_root, allow_staged=True)
-            self.assertEqual(outside_target.read_text(encoding="utf-8"), expected_content)
-        finally:
-            outside_dir.cleanup()
             temp_dir.cleanup()
 
 

@@ -29,15 +29,7 @@ def parse_args(argv):
         action="store_true",
         help="fail if generated outputs are missing, out of sync, untracked, or stale",
     )
-    parser.add_argument(
-        "--allow-staged",
-        action="store_true",
-        help="with --check, allow cleanly staged generated outputs whose content matches",
-    )
-    args = parser.parse_args(argv)
-    if args.allow_staged and not args.check:
-        parser.error("--allow-staged requires --check")
-    return args
+    return parser.parse_args(argv)
 
 
 def resolve_repo_root(script_dir: Path) -> Path:
@@ -54,7 +46,7 @@ def main(argv=None):
         args = parse_args(sys.argv[1:] if argv is None else argv)
         repo_root = resolve_repo_root(SCRIPT_DIR)
         if args.check:
-            check_all(repo_root, allow_staged=args.allow_staged)
+            check_all(repo_root)
         else:
             generate_all(repo_root)
     except ValueError as err:

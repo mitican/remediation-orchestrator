@@ -1,77 +1,52 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-default_stages: [pre-commit]
-
 repos:
   - repo: local
     hooks:
       - id: guardwords
-        name: Guardwords staged scan
+        name: guardwords (staged content)
         entry: python3 -I .github/guardwords/guardwords_scan.py --staged --public-tree --skip-if-policy-unavailable
         language: system
         pass_filenames: false
         always_run: true
         verbose: true
-      - id: go-mod-tidy
-        name: go mod tidy
-        entry: python3 -I tools/pre_commit/run_bazel_hook.py go-mod-tidy --
-        language: system
-        pass_filenames: true
-        always_run: true
-        require_serial: true
-        types: []
-        types_or: [file, symlink]
-        files: ^((.*/)?go\.(mod|sum)|.*\.go)$
-      - id: bazel-mod-tidy
-        name: bazel mod tidy
-        entry: python3 -I tools/pre_commit/run_bazel_hook.py bazel-mod-tidy --
-        language: system
-        pass_filenames: true
-        always_run: true
-        require_serial: true
-        types: []
-        types_or: [file, symlink]
-        files: ^((.*/)?go\.(mod|sum)|.*\.go|MODULE\.bazel(\.lock)?|helm/MODULE\.bazel|helm/bazel/tools\.lock\.json|helm/bazel/upstream_charts\.bzl|helm/helmfile/locks/upstream\.lock\.json|package\.json|pnpm-lock\.yaml|\.npmrc|\.nvmrc|\.bazelignore|\.rules-source/requirements_lock\.txt|third_party/java/maven_install\.json|(rules/playwright|third_party/embedded_postgres)/.*\.bzl|docs/helm_docs\.(bzl|json)|(validation/images/debian_curl|rules/playwright|integration/sim/sshdockersim/ssh_server)/apt/.*|(bazel/patches|third_party)/.*\.patch)$
-      - id: moduleaudit
-        name: moduleaudit (update registered module list)
-        entry: python3 -I tools/pre_commit/run_bazel_hook.py moduleaudit --
-        language: system
-        pass_filenames: true
-        always_run: true
-        require_serial: true
-        types: []
-        types_or: [file, symlink]
-        files: ^.*\.go$
-      - id: moduleforms
-        name: moduleforms (update module config forms)
-        entry: python3 -I tools/pre_commit/run_bazel_hook.py moduleforms --
-        language: system
-        pass_filenames: true
-        always_run: true
-        require_serial: true
-        types: []
-        types_or: [file, symlink]
-        files: ^(modules|tools/moduleforms)/.*\.go$
       - id: gazelle
         name: gazelle (update BUILD files)
-        entry: python3 -I tools/pre_commit/run_bazel_hook.py gazelle
+        entry: bazelisk run //tools/gazelle
         language: system
         pass_filenames: false
-        always_run: true
-      - id: format
-        name: format
-        entry: python3 -I tools/pre_commit/run_bazel_hook.py format --
+      - id: code-formatter
+        name: format checking
+        entry: bazelisk run //tools/format
         language: system
-        pass_filenames: true
-        require_serial: true
+      - id: bazel-mod-tidy
+        name: bazel mod tidy
+        entry: bazelisk mod tidy
+        language: system
+        pass_filenames: false
+        files: ^(go\.(mod|sum)|.*\.go|MODULE\.bazel)$
+      - id: go-mod-tidy
+        name: go mod tidy
+        entry: bazelisk run @rules_go//go -- mod tidy
+        language: system
+        pass_filenames: false
+        files: ^(go\.(mod|sum)|.*\.go)$
+      - id: moduleaudit
+        name: moduleaudit (update registered module list)
+        entry: bazelisk run //tools/moduleaudit
+        language: system
+        pass_filenames: false
+        files: \.go$
+      - id: moduleforms
+        name: moduleforms (update module config forms)
+        entry: bazelisk run //tools/moduleforms
+        language: system
+        pass_filenames: false
+        files: ^(modules|tools/moduleforms)/.*\.go$
       - id: rules-generator
-        name: agent rules sync check
-        entry: python3 -I tools/pre_commit/run_bazel_hook.py rules-generator --
+        name: generate agent rules from source
+        entry: bazelisk run //.rules-source:generate-rules
         language: system
-        pass_filenames: true
-        always_run: true
-        require_serial: true
-        types: []
-        types_or: [file, symlink]
-        files: ^(\.rules-source/|(.*/)?AGENTS\.md$|\.cursor/rules/.*\.mdc$|\.claude/rules/.*\.md$|\.(claude|agents)/skills/)
+        pass_filenames: false
+        files: ^\.rules-source/(.*\.md|skills/.*)$
