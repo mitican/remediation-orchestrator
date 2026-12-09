@@ -745,6 +745,9 @@ func replayFromHistoryEventsIntoLog(
 	if cfg.runtimeBuilder != nil {
 		runnerOpts = append(runnerOpts, withRuntimeBuilder(cfg.runtimeBuilder))
 	}
+	if cfg.tenantRuntimeBuilder != nil {
+		runnerOpts = append(runnerOpts, WithTenantRuntimeBuilder(cfg.tenantRuntimeBuilder))
+	}
 	wfRunner, err := NewWorkflowRunnerForReplayer(mainRuntime, temporalClient, runnerOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to create workflow runner for replayer: %w", err)
@@ -807,6 +810,7 @@ type replayConfig struct {
 	originalExecution     workflow.Execution
 	enableLoggingInReplay bool
 	runtimeBuilder        RuntimeBuilder
+	tenantRuntimeBuilder  TenantRuntimeBuilder
 	ignoredFunctions      map[string]bool
 	spoolDir              string
 	maxSpoolBytes         int64
@@ -915,6 +919,12 @@ func WithReplayRuntimeBuilder(runtimeBuilder RuntimeBuilder) ReplayerOption {
 	return func(cfg *replayConfig) { cfg.runtimeBuilder = runtimeBuilder }
 }
 
+// WithReplayTenantRuntimeBuilder configures a tenant-keyed runtime builder
+// during replay for active-config runs (zero ConfigRef).
+func WithReplayTenantRuntimeBuilder(tenantRuntimeBuilder TenantRuntimeBuilder) ReplayerOption {
+	return func(cfg *replayConfig) { cfg.tenantRuntimeBuilder = tenantRuntimeBuilder }
+}
+
 // Replay replays a workflow history and returns a summary of the first history mismatch
 // encountered if the replay errors.
 func Replay(
@@ -977,6 +987,9 @@ func replayFromHistory(ctx context.Context, logger log.Logger, rt *scriptrt.Runt
 	runnerOpts := []WorkflowRunnerOption{}
 	if cfg.runtimeBuilder != nil {
 		runnerOpts = append(runnerOpts, withRuntimeBuilder(cfg.runtimeBuilder))
+	}
+	if cfg.tenantRuntimeBuilder != nil {
+		runnerOpts = append(runnerOpts, WithTenantRuntimeBuilder(cfg.tenantRuntimeBuilder))
 	}
 	wfRunner, err := NewWorkflowRunnerForReplayer(rt, temporalClient, runnerOpts...)
 	if err != nil {

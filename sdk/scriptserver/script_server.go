@@ -48,25 +48,29 @@ type ScriptServer struct {
 
 	dynamicConfigFetcher  scriptworkflow.DynamicConfigFetcher
 	dynamicRuntimeBuilder scriptworkflow.RuntimeBuilder
+	tenantRuntimeBuilder  scriptworkflow.TenantRuntimeBuilder
 }
 
 // runtimeForRequest returns the runtime used to load scripts. The default
 // tenant uses the global Remediation Orchestrator runtime (which the static loader populated
 // at startup). Non-default tenants get a per-tenant runtime resolved from
-// the tenant's TOML config (sharing immutable cached modules while isolating
-// per-call mutable module state such as metrics), so scripts that invoke module
+// the tenant's TOML config (cached per tenant and config digest when a
+// TenantRuntimeBuilder is configured), so scripts that invoke module
 // functions at top level (e.g. slurm.on_drain_node) can run during validation.
 func (ss *ScriptServer) runtimeForRequest(ctx context.Context) (*scriptrt.Runtime, error) {
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 	if tenantUUID == tenant.DefaultTenantUUID {
 		return ss.m.Runtime, nil
 	}
-	if ss.dynamicConfigFetcher == nil || ss.dynamicRuntimeBuilder == nil {
+	if ss.dynamicConfigFetcher == nil || (ss.dynamicRuntimeBuilder == nil && ss.tenantRuntimeBuilder == nil) {
 		return nil, fmt.Errorf("no tenant runtime builder configured but request is for non-default tenant %q", tenantUUID)
 	}
 	cfg, err := ss.dynamicConfigFetcher(ctx, tenantUUID.String(), tenant.ConfigRef{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch dynamic config for tenant %q: %w", tenantUUID, err)
+	}
+	if ss.tenantRuntimeBuilder != nil {
+		return ss.tenantRuntimeBuilder(tenantUUID.String(), cfg)
 	}
 	return ss.dynamicRuntimeBuilder(cfg)
 }
@@ -387,6 +391,7 @@ func NewScriptServer(
 	if err != nil {
 		return nil, fmt.Errorf("failed to create script workflow runner: %w", err)
 	}
+	ss.tenantRuntimeBuilder = runner.TenantRuntimeBuilder()
 
 	// Register the workflow definition
 	m.Worker.RegisterWorkflow(core.ScriptWorkflowName, runner.GetScriptWorkflowDefinition())

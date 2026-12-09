@@ -291,21 +291,17 @@ func (m *TenantManager) GetConfigByUUID(ctx context.Context, tenantUUID uuid.UUI
 // human-readable tenant IDs (e.g. "default"). Returns "" when the tenant has
 // no active config.
 func (m *TenantManager) GetDynamicConfig(ctx context.Context, tenantID string) (string, error) {
-	t, err := m.resolveActiveTenantRecord(ctx, tenantID)
-	if err != nil {
-		return "", fmt.Errorf("failed to get tenant %q: %w", tenantID, err)
-	}
-	config, err := m.store.GetActiveConfig(ctx, t.UUID)
+	snap, err := m.GetDynamicConfigSnapshot(ctx, tenantID)
 	if err != nil {
 		if errors.Is(err, tenantstore.ErrConfigNotFound) {
 			return "", nil
 		}
-		return "", fmt.Errorf("failed to get active config for tenant %q: %w", tenantID, err)
+		return "", err
 	}
-	if config == nil {
+	if snap == nil {
 		return "", nil
 	}
-	return config.ConfigTOML, nil
+	return snap.ConfigTOML, nil
 }
 
 // GetDynamicConfigSnapshot fetches the active ConfigTOML and stable config
@@ -354,6 +350,9 @@ func (m *TenantManager) GetDynamicConfigSnapshotByRef(ctx context.Context, tenan
 }
 
 func tenantConfigSnapshot(config *tenantstore.TenantConfig) *tenant.ConfigSnapshot {
+	if config == nil {
+		return nil
+	}
 	return &tenant.ConfigSnapshot{
 		ConfigRef: tenant.ConfigRef{
 			ConfigID:  config.ID,

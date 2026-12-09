@@ -117,10 +117,11 @@ type Environment struct {
 	executeFunctionWorkflow        executeFunctionWorkflowFunc
 	executeFunctionDurableWorkflow executeFunctionWorkflowFunc
 
-	runtimeBuilder scriptworkflow.RuntimeBuilder
-	cleanups       []func() error
-	closeMu        sync.Mutex
-	closed         bool
+	runtimeBuilder       scriptworkflow.RuntimeBuilder
+	tenantRuntimeBuilder scriptworkflow.TenantRuntimeBuilder
+	cleanups             []func() error
+	closeMu              sync.Mutex
+	closed               bool
 
 	callsMu sync.Mutex
 	calls   []Call

@@ -14,8 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
-	"slices"
 	"sync"
 	"time"
 
@@ -171,45 +169,6 @@ func NewModule(w worker.Worker, mp metric.MeterProvider, datacenter string, logg
 
 func (m *Module) Doc() string {
 	return "This module provides utilities for recording workflow metrics."
-}
-
-// CloneForRuntime returns a lightweight copy of the metrics module with
-// isolated script-side declaration maps (seeded with this module's current
-// construction-time definitions) and fresh OTel instrument caches, sharing the
-// underlying meter, activity dispatchers, and immutable configuration.
-func (m *Module) CloneForRuntime() scriptrt.Module {
-	if m == nil {
-		return (*Module)(nil)
-	}
-	m.definitionsLock.Lock()
-	gauges := make(map[string]intGaugeDef, len(m.definedIntGauges))
-	maps.Copy(gauges, m.definedIntGauges)
-	counters := make(map[string]intCounterDef, len(m.definedIntCounters))
-	maps.Copy(counters, m.definedIntCounters)
-	histograms := make(map[string]floatHistogramDef, len(m.definedFloatHistograms))
-	for name, def := range m.definedFloatHistograms {
-		histograms[name] = floatHistogramDef{
-			description: def.description,
-			boundaries:  slices.Clone(def.boundaries),
-		}
-	}
-	m.definitionsLock.Unlock()
-
-	return &Module{
-		setIntGaugeFn:          m.setIntGaugeFn,
-		incrementIntCounterFn:  m.incrementIntCounterFn,
-		recordFloatHistogramFn: m.recordFloatHistogramFn,
-		definedIntGauges:       gauges,
-		definedIntCounters:     counters,
-		definedFloatHistograms: histograms,
-		intGauges:              map[string]*telemetry.TimestampedIntGauge{},
-		intCounters:            map[string]metric.Int64Counter{},
-		floatHistograms:        map[string]metric.Float64Histogram{},
-		meter:                  m.meter,
-		datacenter:             m.datacenter,
-		logger:                 m.logger,
-		bgCtx:                  m.bgCtx,
-	}
 }
 
 func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {

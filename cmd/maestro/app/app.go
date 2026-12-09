@@ -668,13 +668,16 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	tenantManager := tenantmanager.NewTenantManager(tenantStore, tmOpts...)
 
 	cachedRuntimeBuilder := moduleloader.NewCachedRuntimeBuilder(logger, tenantWorkflowExecutor)
+	uncachedRuntimeBuilder := func(cfg string) (*scriptrt.Runtime, error) {
+		return moduleloader.ConstructRuntimeFromTOML(logger, cfg, tenantWorkflowExecutor)
+	}
 
 	tenantRuntimeBuilder := func(ctx context.Context, tenantID string) (*scriptrt.Runtime, error) {
 		cfg, fetchErr := tenantManager.GetDynamicConfig(ctx, tenantID)
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		return cachedRuntimeBuilder(cfg)
+		return cachedRuntimeBuilder(tenantID, cfg)
 	}
 	maestro.SetTenantRuntimeBuilder(tenantRuntimeBuilder)
 	pgxStore.SetTenantRuntimeBuilder(tenantRuntimeBuilder)
@@ -700,8 +703,9 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 
 	// Onboarding smoke tests validate a draft config before it is activated, so
 	// the dispatch-time runtime must be built from that specific config version
-	// rather than the tenant's active config (which may not exist yet). Kept
-	// uncached so one-shot draft configs never pollute the live runtime LRU.
+	// rather than the tenant's active config (which may not exist yet). Both
+	// dispatch preparation here and pinned-ref workflow execution bypass the
+	// live runtime LRU so one-shot draft configs never pollute it.
 	maestro.SetConfigRefRuntimeBuilder(func(ctx context.Context, tenantID string, ref tenant.ConfigRef) (*scriptrt.Runtime, error) {
 		snap, fetchErr := tenantManager.GetDynamicConfigSnapshotByRef(ctx, tenantID, ref)
 		if fetchErr != nil {
@@ -792,7 +796,8 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		modulesConfig.TemporalUIBaseURL,
 		maestro,
 		dynamicConfigFetcher,
-		cachedRuntimeBuilder,
+		uncachedRuntimeBuilder,
+		scriptworkflow.WithTenantRuntimeBuilder(cachedRuntimeBuilder),
 	)
 	if err != nil {
 		return err
@@ -802,8 +807,13 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	// cache so bulk historical replays reuse repeated configs without evicting
 	// active tenants from the live runtime cache.
 	const indexerRuntimeCacheMaxEntries = 32
-	indexerRuntimeBuilder := moduleloader.NewCachedRuntimeBuilderWithMaxEntries(logger, tenantWorkflowExecutor, indexerRuntimeCacheMaxEntries)
-	scriptindexer.New(ctx, pgxStore, pgxStore.Pool(), c, rt, logger, scriptindexer.DefaultConfig(), temporalWorker, authMux, tenantWorkflowExecutor, indexerRuntimeBuilder)
+	indexerCachedRuntimeBuilder := moduleloader.NewCachedRuntimeBuilderWithMaxEntries(logger, tenantWorkflowExecutor, indexerRuntimeCacheMaxEntries)
+	scriptindexer.New(
+		ctx, pgxStore, pgxStore.Pool(), c, rt, logger,
+		scriptindexer.DefaultConfig(), temporalWorker, authMux,
+		tenantWorkflowExecutor, uncachedRuntimeBuilder,
+		scriptworkflow.WithReplayTenantRuntimeBuilder(indexerCachedRuntimeBuilder),
+	)
 
 	// Initialize temporal workflow indexer
 	err = temporalindexer.SetupTemporalWorkflowIndexer(ctx, pgxStore, pgxStore.Pool(), c, temporalindexer.DefaultConfig(),
@@ -813,7 +823,15 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		return fmt.Errorf("failed to setup temporal workflow indexer: %w", err)
 	}
 
-	replServer := replserver.NewREPLServer(temporalWorker, rt, maestroConfig.RequireUIAuth, pgxStore, cachedRuntimeBuilder, tenantWorkflowExecutor)
+	replServer := replserver.NewREPLServer(
+		temporalWorker,
+		rt,
+		maestroConfig.RequireUIAuth,
+		pgxStore,
+		uncachedRuntimeBuilder,
+		tenantWorkflowExecutor,
+		replserver.WithTenantRuntimeBuilder(cachedRuntimeBuilder),
+	)
 	docsRuntimeBuilder := newDocsRuntimeBuilder(
 		maestroConfig.EnableDynamicModules,
 		rt,

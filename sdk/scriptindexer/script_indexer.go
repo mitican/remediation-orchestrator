@@ -106,9 +106,10 @@ func New(
 	mux *authz.AuthorizedMux,
 	tenantWorkflowExecutor *workflowexec.TenantExecutor,
 	runtimeBuilder scriptworkflow.RuntimeBuilder,
+	replayerOpts ...scriptworkflow.ReplayerOption,
 ) *ScriptIndexer {
 	config = validateAndNormalizeConfig(config)
-	analysisOptions := analysisReplayerOptions(config, runtimeBuilder)
+	analysisOptions := analysisReplayerOptions(config, runtimeBuilder, replayerOpts...)
 
 	indexerConfig := indexer.IndexerConfig{
 		BatchSize:      config.BatchSize,
@@ -228,7 +229,7 @@ func New(
 	return scriptIndexer
 }
 
-func analysisReplayerOptions(config Config, runtimeBuilder scriptworkflow.RuntimeBuilder) []scriptworkflow.ReplayerOption {
+func analysisReplayerOptions(config Config, runtimeBuilder scriptworkflow.RuntimeBuilder, extraOpts ...scriptworkflow.ReplayerOption) []scriptworkflow.ReplayerOption {
 	ignoredFunctions := make(map[string]bool, len(config.IgnoredFunctions))
 	for _, fn := range config.IgnoredFunctions {
 		ignoredFunctions[fn] = true
@@ -240,6 +241,7 @@ func analysisReplayerOptions(config Config, runtimeBuilder scriptworkflow.Runtim
 	if runtimeBuilder != nil {
 		opts = append(opts, scriptworkflow.WithReplayRuntimeBuilder(runtimeBuilder))
 	}
+	opts = append(opts, extraOpts...)
 	return opts
 }
 

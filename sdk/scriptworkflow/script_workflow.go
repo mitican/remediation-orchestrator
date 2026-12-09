@@ -42,10 +42,14 @@ const (
 
 // RuntimeBuilder returns a per-tenant *scriptrt.Runtime for a TOML config
 // string. Called from within the workflow after fetching config via activity.
-// Implementations may reuse cached immutable module instances across calls
-// while isolating per-call mutable module state (such as metrics).
 // Injected to avoid import cycles with moduleloader.
 type RuntimeBuilder func(configTOML string) (*scriptrt.Runtime, error)
+
+// TenantRuntimeBuilder returns a per-tenant *scriptrt.Runtime for a tenant's
+// TOML config. Implementations may cache and reuse the wired runtime per
+// (tenantID, configTOML) across runs of the same tenant and config version.
+// Injected to avoid import cycles with moduleloader.
+type TenantRuntimeBuilder func(tenantID, configTOML string) (*scriptrt.Runtime, error)
 
 // WorkflowRunner holds dependencies needed to run the script workflow logic.
 type WorkflowRunner struct {
@@ -57,8 +61,14 @@ type WorkflowRunner struct {
 	analysisLog *AnalysisLog
 
 	// runtimeBuilder produces a per-tenant runtime when the script workflow
-	// runs for a non-default tenant. The default tenant uses Runtime directly.
-	runtimeBuilder              RuntimeBuilder
+	// runs for a non-default tenant. Used directly for pinned ConfigRef runs
+	// (onboarding draft smoke tests) and as the fallback when
+	// tenantRuntimeBuilder is nil. The default tenant uses Runtime directly.
+	runtimeBuilder RuntimeBuilder
+	// tenantRuntimeBuilder, when set, is used for normal active-config runs
+	// (zero ConfigRef) so runtimes can be cached per (tenantID, configTOML)
+	// without admitting one-shot onboarding drafts into the live cache.
+	tenantRuntimeBuilder        TenantRuntimeBuilder
 	getDynamicConfigFn          temporalutil.ExecuteActivityFunc[getDynamicConfigArgs, getDynamicConfigResult]
 	getScriptFromIDFn           temporalutil.ExecuteActivityFunc[getScriptFromIDArgs, getScriptFromIDResult]
 	getLatestScriptFn           temporalutil.ExecuteActivityFunc[getLatestScriptArgs, getLatestScriptResult]
@@ -97,6 +107,35 @@ func withRuntimeBuilder(runtimeBuilder RuntimeBuilder) WorkflowRunnerOption {
 	return func(wr *WorkflowRunner) {
 		wr.runtimeBuilder = runtimeBuilder
 	}
+}
+
+// WithTenantRuntimeBuilder configures a tenant-keyed runtime builder
+// (typically backed by a bounded LRU cache) used for normal active-config runs
+// (zero ConfigRef). Pinned-ref runs (onboarding draft smoke tests) bypass it
+// and use runtimeBuilder instead so one-shot drafts never enter the live cache.
+func WithTenantRuntimeBuilder(builder TenantRuntimeBuilder) WorkflowRunnerOption {
+	return func(wr *WorkflowRunner) {
+		wr.tenantRuntimeBuilder = builder
+	}
+}
+
+// TenantRuntimeBuilder returns the configured tenant-keyed runtime builder, if any.
+func (wr *WorkflowRunner) TenantRuntimeBuilder() TenantRuntimeBuilder {
+	return wr.tenantRuntimeBuilder
+}
+
+func (wr *WorkflowRunner) hasRuntimeBuilder() bool {
+	return wr.runtimeBuilder != nil || wr.tenantRuntimeBuilder != nil
+}
+
+func (wr *WorkflowRunner) buildRuntime(tenantID string, ref tenant.ConfigRef, configTOML string) (*scriptrt.Runtime, error) {
+	if ref.IsZero() && wr.tenantRuntimeBuilder != nil {
+		return wr.tenantRuntimeBuilder(tenantID, configTOML)
+	}
+	if wr.runtimeBuilder != nil {
+		return wr.runtimeBuilder(configTOML)
+	}
+	return wr.tenantRuntimeBuilder(tenantID, configTOML)
 }
 
 func formatDependencyResolutionSummary(resolutions []scriptrt.DependencyResolution) string {
@@ -177,7 +216,7 @@ func NewWorkflowRunner(
 // to the returned context. Configuration is fetched through an activity so it
 // is recorded in history; callers must version-gate new calls for replay.
 func (wr *WorkflowRunner) ResolveRuntime(ctx workflow.Context, ref tenant.ConfigRef) (workflow.Context, *scriptrt.Runtime, error) {
-	if wr.getDynamicConfigFn == nil || wr.runtimeBuilder == nil {
+	if wr.getDynamicConfigFn == nil || !wr.hasRuntimeBuilder() {
 		return ctx, wr.Runtime, nil
 	}
 	tenantID := tenantcontext.FromWorkflowContext(ctx)
@@ -196,7 +235,7 @@ func (wr *WorkflowRunner) ResolveRuntime(ctx workflow.Context, ref tenant.Config
 	rt := wr.Runtime
 	defaultTenantIDs := []string{tenant.DefaultTenantID, tenant.DefaultTenantUUID.String(), ""}
 	if result.ConfigTOML != "" && !slices.Contains(defaultTenantIDs, tenantID) {
-		rt, err = wr.runtimeBuilder(result.ConfigTOML)
+		rt, err = wr.buildRuntime(tenantID, ref, result.ConfigTOML)
 		if err != nil {
 			return ctx, nil, fmt.Errorf("failed to build tenant runtime: %w", err)
 		}
@@ -277,7 +316,7 @@ func NewWorkflowRunnerForReplayer(rt *scriptrt.Runtime, temporalClient client.Cl
 	// Provide a no-op runtime builder so the version-gated dynamic-module-loading
 	// code path executes during replay, matching the original workflow execution.
 	// The actual activity result comes from the replayed history.
-	if wr.runtimeBuilder == nil {
+	if !wr.hasRuntimeBuilder() {
 		wr.runtimeBuilder = func(_ string) (*scriptrt.Runtime, error) {
 			return wr.Runtime, nil
 		}
@@ -466,7 +505,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			// Version-gated to avoid non-determinism for in-flight workflows that
 			// didn't have this code path when they started.
 			runtime := wr.Runtime
-			if wr.getDynamicConfigFn != nil && wr.runtimeBuilder != nil {
+			if wr.getDynamicConfigFn != nil && wr.hasRuntimeBuilder() {
 				if v := workflow.GetVersion(ctx, "dynamic-module-loading", workflow.DefaultVersion, 1); v != workflow.DefaultVersion {
 					tenantID := tenantcontext.FromWorkflowContext(ctx)
 					if tenantID == "" {
@@ -485,7 +524,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 
 					defaultTenantIDs := []string{tenant.DefaultTenantID, tenant.DefaultTenantUUID.String(), ""}
 					if result.ConfigTOML != "" && !slices.Contains(defaultTenantIDs, tenantID) {
-						runtime, err = wr.runtimeBuilder(result.ConfigTOML)
+						runtime, err = wr.buildRuntime(tenantID, args.ConfigRef, result.ConfigTOML)
 						if err != nil {
 							return fmt.Errorf("failed to build tenant runtime: %w", err)
 						}

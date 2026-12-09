@@ -54,6 +54,13 @@ func (ss *ScriptServer) serveWorkflowAnalysis(w http.ResponseWriter, r *http.Req
 	ss.logger.Info("Starting workflow analysis replay", "workflowID", workflowID, "runID", runID)
 	workflowStatus := enums.WorkflowExecutionStatus_name[int32(info.Status)]
 
+	replayOpts := []scriptworkflow.ReplayerOption{
+		scriptworkflow.WithReplayLogging(false),
+		scriptworkflow.WithReplayRuntimeBuilder(ss.dynamicRuntimeBuilder),
+	}
+	if ss.tenantRuntimeBuilder != nil {
+		replayOpts = append(replayOpts, scriptworkflow.WithReplayTenantRuntimeBuilder(ss.tenantRuntimeBuilder))
+	}
 	analysisLog, err := scriptworkflow.ReplayAndAnalyze(
 		r.Context(),
 		temporalutil.ClientFromContext(r.Context()),
@@ -61,8 +68,7 @@ func (ss *ScriptServer) serveWorkflowAnalysis(w http.ResponseWriter, r *http.Req
 		ss.m.Runtime,
 		workflowID,
 		runID,
-		scriptworkflow.WithReplayLogging(false),
-		scriptworkflow.WithReplayRuntimeBuilder(ss.dynamicRuntimeBuilder),
+		replayOpts...,
 	)
 	if analysisLog != nil {
 		defer func() {

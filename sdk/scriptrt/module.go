@@ -18,13 +18,6 @@ type HasStarTypes interface {
 	StarTypes() []StarType
 }
 
-// RuntimeClonableModule is optionally implemented by a Module that carries
-// per-runtime mutable state (such as Starlark metric declarations) and must be
-// cloned when an immutable template Runtime is shared across calls via Clone.
-type RuntimeClonableModule interface {
-	CloneForRuntime() Module
-}
-
 type Modules struct {
 	namedModules   map[string]Module
 	builtinModules []Module

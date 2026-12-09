@@ -16,17 +16,21 @@ import (
 
 const defaultRuntimeCacheMaxEntries = 256
 
+type runtimeCacheKey struct {
+	tenantID string
+	digest   [32]byte
+}
+
 type runtimeCacheEntry struct {
-	key  [32]byte
-	rt   *scriptrt.Runtime
-	elem *list.Element
+	key runtimeCacheKey
+	rt  *scriptrt.Runtime
 }
 
 type runtimeCache struct {
 	mu         sync.Mutex
 	maxEntries int
 	build      func(configTOML string) (*scriptrt.Runtime, error)
-	entries    map[[32]byte]*runtimeCacheEntry
+	entries    map[runtimeCacheKey]*list.Element
 	lru        list.List
 }
 
@@ -34,25 +38,28 @@ func newRuntimeCache(maxEntries int, build func(configTOML string) (*scriptrt.Ru
 	return &runtimeCache{
 		maxEntries: maxEntries,
 		build:      build,
-		entries:    make(map[[32]byte]*runtimeCacheEntry),
+		entries:    make(map[runtimeCacheKey]*list.Element),
 	}
 }
 
-func runtimeCacheKey(configTOML string) [32]byte {
-	return sha256.Sum256([]byte(configTOML))
+func makeRuntimeCacheKey(tenantID, configTOML string) runtimeCacheKey {
+	return runtimeCacheKey{
+		tenantID: tenantID,
+		digest:   sha256.Sum256([]byte(configTOML)),
+	}
 }
 
-func (c *runtimeCache) get(configTOML string) (*scriptrt.Runtime, error) {
+func (c *runtimeCache) get(tenantID, configTOML string) (*scriptrt.Runtime, error) {
 	if c.maxEntries <= 0 {
 		return c.build(configTOML)
 	}
 
-	key := runtimeCacheKey(configTOML)
+	key := makeRuntimeCacheKey(tenantID, configTOML)
 
 	c.mu.Lock()
-	if entry, ok := c.entries[key]; ok {
-		c.lru.MoveToFront(entry.elem)
-		rt := entry.rt
+	if elem, ok := c.entries[key]; ok {
+		c.lru.MoveToFront(elem)
+		rt := elem.Value.(*runtimeCacheEntry).rt
 		c.mu.Unlock()
 		return rt, nil
 	}
@@ -68,8 +75,8 @@ func (c *runtimeCache) get(configTOML string) (*scriptrt.Runtime, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if existing, ok := c.entries[key]; ok {
-		c.lru.MoveToFront(existing.elem)
-		return existing.rt, nil
+		c.lru.MoveToFront(existing)
+		return existing.Value.(*runtimeCacheEntry).rt, nil
 	}
 	for c.lru.Len() >= c.maxEntries {
 		oldest := c.lru.Back()
@@ -77,54 +84,51 @@ func (c *runtimeCache) get(configTOML string) (*scriptrt.Runtime, error) {
 		c.lru.Remove(oldest)
 		delete(c.entries, evicted.key)
 	}
-	entry := &runtimeCacheEntry{
+	c.entries[key] = c.lru.PushFront(&runtimeCacheEntry{
 		key: key,
 		rt:  rt,
-	}
-	entry.elem = c.lru.PushFront(entry)
-	c.entries[key] = entry
+	})
 	return rt, nil
 }
 
-// NewCachedRuntimeBuilder returns a runtime builder backed by a bounded LRU
-// cache of immutable template *scriptrt.Runtime instances keyed by the SHA-256
-// digest of configTOML (default capacity 256).
+// NewCachedRuntimeBuilder returns a tenant-keyed runtime builder backed by a
+// bounded LRU cache of wired *scriptrt.Runtime instances keyed by
+// (tenantID, sha256(configTOML)) (default capacity 256).
 //
-// Each call returns a shallow Runtime.Clone() that shares immutable modules,
-// Starlark types, and the compiled program cache while isolating mutable
-// modules (such as metrics) per call. External placeholders ({env:}, {file:},
+// Each cache hit returns the shared wired *scriptrt.Runtime directly so
+// cross-module pointers established during LoadAll remain coherent. Two
+// distinct tenantIDs never share a runtime even when their TOML is identical;
+// within one tenant and config version, runtime-scoped state such as Starlark
+// metrics.define_* declarations persists until LRU eviction or process restart
+// (matching the default tenant's runtime sharing model, while validation
+// sessions remain isolated). External placeholders ({env:}, {file:},
 // {jsonfile:}, {jsonfile_as_file:}) and environment fallbacks are resolved once
-// on cache miss and retained until eviction or process restart, matching
-// DynamicActivityDefinition and NewCachedDynamicHTTPMuxBuilder. Errors are
+// per cache miss and retained until LRU eviction or process restart, so rolling
+// back to a TOML still resident in the LRU reuses its cached entry. Errors are
 // never cached. Builds run outside the cache mutex and concurrent misses for
-// the same config deduplicate on store.
+// the same key deduplicate on store.
 func NewCachedRuntimeBuilder(
 	logger *slog.Logger,
 	tenantWorkflowExecutor *workflowexec.TenantExecutor,
 	opts ...DynamicDefinitionOption,
-) func(configTOML string) (*scriptrt.Runtime, error) {
+) func(tenantID, configTOML string) (*scriptrt.Runtime, error) {
 	return NewCachedRuntimeBuilderWithMaxEntries(logger, tenantWorkflowExecutor, defaultRuntimeCacheMaxEntries, opts...)
 }
 
 // NewCachedRuntimeBuilderWithMaxEntries behaves like NewCachedRuntimeBuilder
-// with an explicit entry-count cap. Callers with high config churn (such as
-// historical replay indexers) can use a separate smaller cache so they never
-// evict live tenant runtimes.
+// with an explicit entry-count cap. A non-positive maxEntries disables caching
+// and constructs a fresh runtime on every call. Callers with high config churn
+// (such as historical replay indexers) can use a separate smaller cache so they
+// never evict live tenant runtimes.
 func NewCachedRuntimeBuilderWithMaxEntries(
 	logger *slog.Logger,
 	tenantWorkflowExecutor *workflowexec.TenantExecutor,
 	maxEntries int,
 	opts ...DynamicDefinitionOption,
-) func(configTOML string) (*scriptrt.Runtime, error) {
+) func(tenantID, configTOML string) (*scriptrt.Runtime, error) {
 	clonedOpts := slices.Clone(opts)
 	cache := newRuntimeCache(maxEntries, func(configTOML string) (*scriptrt.Runtime, error) {
 		return ConstructRuntimeFromTOML(logger, configTOML, tenantWorkflowExecutor, clonedOpts...)
 	})
-	return func(configTOML string) (*scriptrt.Runtime, error) {
-		template, err := cache.get(configTOML)
-		if err != nil {
-			return nil, err
-		}
-		return template.Clone(), nil
-	}
+	return cache.get
 }

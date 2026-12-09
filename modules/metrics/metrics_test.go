@@ -7,7 +7,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"slices"
 	"testing"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -194,57 +193,5 @@ func assertTenantAndDatacenter(t *testing.T, seen map[string]map[string]string, 
 		if got := attrs["datacenter_name"]; got != "test-datacenter" {
 			t.Errorf("%s datacenter_name = %q, want %q", name, got, "test-datacenter")
 		}
-	}
-}
-
-func TestModule_CloneForRuntimeIsolatesDeclarations(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	meterProvider := sdkmetric.NewMeterProvider()
-
-	base := NewModule(worker.NewMockWorker(), meterProvider, "test-datacenter", logger)
-	if err := base.DefineIntCounter("go_native_counter", "native counter"); err != nil {
-		t.Fatalf("base.DefineIntCounter: %v", err)
-	}
-	if err := base.DefineFloatHistogram("go_native_hist", "native hist", []float64{1, 5}); err != nil {
-		t.Fatalf("base.DefineFloatHistogram: %v", err)
-	}
-
-	c1 := base.CloneForRuntime().(*Module)
-	c2 := base.CloneForRuntime().(*Module)
-
-	if _, ok := c1.definedIntCounters["go_native_counter"]; !ok {
-		t.Fatal("clone 1 missing inherited go_native_counter")
-	}
-	if _, ok := c2.definedFloatHistograms["go_native_hist"]; !ok {
-		t.Fatal("clone 2 missing inherited go_native_hist")
-	}
-
-	if err := c1.DefineIntCounter("script_a_only", "from a"); err != nil {
-		t.Fatalf("c1.DefineIntCounter: %v", err)
-	}
-	if err := c1.DefineFloatHistogram("shared_hist", "desc a", []float64{1, 5}); err != nil {
-		t.Fatalf("c1.DefineFloatHistogram: %v", err)
-	}
-
-	if _, leaked := base.definedIntCounters["script_a_only"]; leaked {
-		t.Fatal("clone 1 counter leaked to base template")
-	}
-	if _, leaked := c2.definedIntCounters["script_a_only"]; leaked {
-		t.Fatal("clone 1 counter leaked to clone 2")
-	}
-	if _, leaked := c2.definedFloatHistograms["shared_hist"]; leaked {
-		t.Fatal("clone 1 histogram leaked to clone 2")
-	}
-
-	if err := c2.DefineFloatHistogram("shared_hist", "desc b", []float64{10, 20}); err != nil {
-		t.Fatalf("c2.DefineFloatHistogram: %v", err)
-	}
-	gotB := c2.definedFloatHistograms["shared_hist"]
-	if gotB.description != "desc b" || !slices.Equal(gotB.boundaries, []float64{10, 20}) {
-		t.Fatalf("clone 2 shared_hist = %+v, want desc b and [10 20]", gotB)
-	}
-	gotA := c1.definedFloatHistograms["shared_hist"]
-	if gotA.description != "desc a" || !slices.Equal(gotA.boundaries, []float64{1, 5}) {
-		t.Fatalf("clone 1 shared_hist = %+v, want desc a and [1 5]", gotA)
 	}
 }

@@ -272,13 +272,16 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	env.TenantManager = tenantmanager.NewTenantManager(env.TenantStore, tmOpts...)
 
 	cachedRuntimeBuilder := moduleloader.NewCachedRuntimeBuilder(env.logger, env.TenantWorkflowExecutor, dynamicDefinitionOptions...)
+	uncachedRuntimeBuilder := func(cfg string) (*scriptrt.Runtime, error) {
+		return moduleloader.ConstructRuntimeFromTOML(env.logger, cfg, env.TenantWorkflowExecutor, dynamicDefinitionOptions...)
+	}
 
 	tenantRuntimeBuilder := func(ctx context.Context, tenantID string) (*scriptrt.Runtime, error) {
 		snapshot, fetchErr := env.TenantManager.GetDynamicConfigSnapshot(ctx, tenantID)
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		return cachedRuntimeBuilder(snapshot.ConfigTOML)
+		return cachedRuntimeBuilder(tenantID, snapshot.ConfigTOML)
 	}
 	maestro.SetTenantRuntimeBuilder(tenantRuntimeBuilder)
 	if pgxStore != nil {
@@ -295,6 +298,9 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	// Set up dynamic module loading for the script server and workflow runtime.
 	var dynamicConfigFetcher scriptworkflow.DynamicConfigFetcher
 	var runtimeBuilder scriptworkflow.RuntimeBuilder
+	scriptServerOpts := []scriptworkflow.WorkflowRunnerOption{
+		scriptworkflow.WithFunctionHooks(env.recordCall),
+	}
 	if env.Config.UseDynamicModuleLoading {
 		dynamicConfigFetcher = func(ctx context.Context, tenantID string, ref tenant.ConfigRef) (string, error) {
 			if !ref.IsZero() {
@@ -310,8 +316,10 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 			}
 			return snapshot.ConfigTOML, nil
 		}
-		runtimeBuilder = cachedRuntimeBuilder
+		runtimeBuilder = uncachedRuntimeBuilder
 		env.runtimeBuilder = runtimeBuilder
+		env.tenantRuntimeBuilder = cachedRuntimeBuilder
+		scriptServerOpts = append(scriptServerOpts, scriptworkflow.WithTenantRuntimeBuilder(cachedRuntimeBuilder))
 	}
 
 	// Initialize script server
@@ -322,7 +330,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 		maestro,
 		dynamicConfigFetcher,
 		runtimeBuilder,
-		scriptworkflow.WithFunctionHooks(env.recordCall),
+		scriptServerOpts...,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create script server: %w", err)

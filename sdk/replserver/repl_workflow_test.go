@@ -831,6 +831,66 @@ func TestREPLWorkflow_TenantModuleLoaded(t *testing.T) {
 	env.AssertExpectations(t)
 }
 
+func TestREPLWorkflow_WithTenantRuntimeBuilderReceivesTenantUUID(t *testing.T) {
+	ts := testsuite.WorkflowTestSuite{}
+	env := ts.NewTestWorkflowEnvironment()
+	mockWorker := worker.NewMockWorker()
+	logger := slogt.New(t)
+	rt := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules())
+	ms := mockstore.NewMockStore(mockstore.MockStoreData{})
+
+	var gotTenantID, gotConfig string
+	uncachedCalled := false
+	runner := NewREPLRunner(
+		rt,
+		mockWorker,
+		ms,
+		func(_ string) (*scriptrt.Runtime, error) {
+			uncachedCalled = true
+			return scriptrt.NewRuntime(logger), nil
+		},
+		WithTenantRuntimeBuilder(func(tenantID, configTOML string) (*scriptrt.Runtime, error) {
+			gotTenantID = tenantID
+			gotConfig = configTOML
+			tenantRT := scriptrt.NewRuntime(logger)
+			tenantRT.LoadModules(scriptrt.NewModules(scriptrt.WithModule("mymod", fakeTenantModule("from tenant builder"))))
+			return tenantRT, nil
+		}),
+	)
+	wf := GetREPLWorkflow(runner)
+	env.RegisterWorkflowWithOptions(wf, workflow.RegisterOptions{Name: replWorkflowName})
+
+	args := REPLWorkflowArgs{
+		UserID:      "test-user",
+		TenantUUID:  "11111111-1111-1111-1111-111111111111",
+		ConfigTOML:  "[module.test]\n",
+		IsMTSession: true,
+	}
+	env.ExecuteWorkflow(replWorkflowName, args)
+
+	signalMessage(env, "print(mymod.greeting())", "test-user")
+
+	env.RegisterDelayedCallback(func() {
+		var messages []ChatMessage
+		env.QueryWorkflow("messages", &messages)
+		lastMsg := messages[len(messages)-1]
+		if !strings.Contains(lastMsg.Content, "from tenant builder") {
+			t.Errorf("expected output to contain %q, got %q", "from tenant builder", lastMsg.Content)
+		}
+	}, time.Millisecond*100)
+
+	env.AssertExpectations(t)
+	if uncachedCalled {
+		t.Fatal("expected WithTenantRuntimeBuilder to take precedence over fallback RuntimeBuilder")
+	}
+	if gotTenantID != args.TenantUUID {
+		t.Fatalf("tenantRuntimeBuilder tenantID = %q, want %q", gotTenantID, args.TenantUUID)
+	}
+	if gotConfig != args.ConfigTOML {
+		t.Fatalf("tenantRuntimeBuilder configTOML = %q, want %q", gotConfig, args.ConfigTOML)
+	}
+}
+
 // TestREPLWorkflow_TenantRuntimeBuildFails verifies that a RuntimeBuilder error
 // terminates the workflow instead of falling back to a degraded session.
 func TestREPLWorkflow_TenantRuntimeBuildFails(t *testing.T) {

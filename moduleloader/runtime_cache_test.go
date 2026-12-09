@@ -50,18 +50,18 @@ func TestRuntimeCacheHitAndDistinctConfigs(t *testing.T) {
 	logger := slogt.New(t)
 	executor := workflowexec.NewTenantExecutor(workflowexec.ModeMulti)
 
-	t.Run("internal cache invokes build once per distinct config", func(t *testing.T) {
+	t.Run("internal cache invokes build once per distinct (tenantID, config)", func(t *testing.T) {
 		var builds atomic.Int64
 		cache := newRuntimeCache(defaultRuntimeCacheMaxEntries, func(cfg string) (*scriptrt.Runtime, error) {
 			builds.Add(1)
 			return scriptrt.NewRuntime(logger), nil
 		})
 
-		rt1, err := cache.get(`datacenter = "dc-a"`)
+		rt1, err := cache.get("tenant-1", `datacenter = "dc-a"`)
 		if err != nil {
 			t.Fatalf("first get dc-a: %v", err)
 		}
-		rt1Again, err := cache.get(`datacenter = "dc-a"`)
+		rt1Again, err := cache.get("tenant-1", `datacenter = "dc-a"`)
 		if err != nil {
 			t.Fatalf("second get dc-a: %v", err)
 		}
@@ -72,70 +72,110 @@ func TestRuntimeCacheHitAndDistinctConfigs(t *testing.T) {
 			t.Fatalf("builds after cache hit = %d, want 1", got)
 		}
 
-		rt2, err := cache.get(`datacenter = "dc-b"`)
+		// Distinct tenant with byte-identical TOML must not share a runtime.
+		rtOtherTenant, err := cache.get("tenant-2", `datacenter = "dc-a"`)
+		if err != nil {
+			t.Fatalf("get tenant-2 dc-a: %v", err)
+		}
+		if rtOtherTenant == rt1 {
+			t.Fatalf("distinct tenant with identical TOML returned same runtime %p", rtOtherTenant)
+		}
+		if got := builds.Load(); got != 2 {
+			t.Fatalf("builds after second tenant = %d, want 2", got)
+		}
+
+		rt2, err := cache.get("tenant-1", `datacenter = "dc-b"`)
 		if err != nil {
 			t.Fatalf("get dc-b: %v", err)
 		}
-		if rt2 == rt1 {
+		if rt2 == rt1 || rt2 == rtOtherTenant {
 			t.Fatalf("distinct config returned same runtime pointer %p", rt2)
 		}
-		if got := builds.Load(); got != 2 {
-			t.Fatalf("builds after distinct config = %d, want 2", got)
+		if got := builds.Load(); got != 3 {
+			t.Fatalf("builds after distinct config = %d, want 3", got)
 		}
 	})
 
-	t.Run("NewCachedRuntimeBuilder builds template once per TOML and returns isolated clones", func(t *testing.T) {
+	t.Run("NewCachedRuntimeBuilder reuses wired runtime per tenant and isolates distinct tenants", func(t *testing.T) {
 		var loads atomic.Int64
 		builder := NewCachedRuntimeBuilder(logger, executor, WithAdditionalModuleSpec(countingModuleSpec("cache_probe", &loads)))
 
-		rtA1, err := builder(`datacenter = "dc-alpha"`)
+		rtA1, err := builder("tenant-a", `datacenter = "dc-alpha"`)
 		if err != nil {
-			t.Fatalf("first build dc-alpha: %v", err)
+			t.Fatalf("first build tenant-a dc-alpha: %v", err)
 		}
-		rtA2, err := builder(`datacenter = "dc-alpha"`)
+		rtA2, err := builder("tenant-a", `datacenter = "dc-alpha"`)
 		if err != nil {
-			t.Fatalf("second build dc-alpha: %v", err)
+			t.Fatalf("second build tenant-a dc-alpha: %v", err)
 		}
-		if rtA1 == rtA2 {
-			t.Fatalf("expected distinct cloned runtimes per call, got identical %p", rtA1)
+		if rtA1 != rtA2 {
+			t.Fatalf("expected shared wired runtime on cache hit, got %p vs %p", rtA1, rtA2)
 		}
 		if got := loads.Load(); got != 1 {
-			t.Fatalf("module loads after identical TOML hit = %d, want 1", got)
+			t.Fatalf("module loads after identical (tenant, TOML) hit = %d, want 1", got)
 		}
 
-		rtB, err := builder(`datacenter = "dc-beta"`)
+		rtOtherTenant, err := builder("tenant-b", `datacenter = "dc-alpha"`)
 		if err != nil {
-			t.Fatalf("build dc-beta: %v", err)
+			t.Fatalf("build tenant-b dc-alpha: %v", err)
 		}
-		if rtB == rtA1 || rtB == rtA2 {
-			t.Fatalf("distinct configTOML returned same runtime %p", rtB)
+		if rtOtherTenant == rtA1 {
+			t.Fatalf("distinct tenant returned same runtime %p", rtOtherTenant)
 		}
 		if got := loads.Load(); got != 2 {
-			t.Fatalf("module loads after distinct TOML = %d, want 2", got)
+			t.Fatalf("module loads after distinct tenant = %d, want 2", got)
+		}
+
+		rtB, err := builder("tenant-a", `datacenter = "dc-beta"`)
+		if err != nil {
+			t.Fatalf("build tenant-a dc-beta: %v", err)
+		}
+		if rtB == rtA1 || rtB == rtOtherTenant {
+			t.Fatalf("distinct configTOML returned same runtime %p", rtB)
+		}
+		if got := loads.Load(); got != 3 {
+			t.Fatalf("module loads after distinct TOML = %d, want 3", got)
 		}
 	})
 
-	t.Run("NewCachedRuntimeBuilderWithMaxEntries enforces custom capacity", func(t *testing.T) {
+	t.Run("NewCachedRuntimeBuilderWithMaxEntries enforces custom capacity and disabled mode", func(t *testing.T) {
 		var loads atomic.Int64
 		builder := NewCachedRuntimeBuilderWithMaxEntries(logger, executor, 1, WithAdditionalModuleSpec(countingModuleSpec("cap_probe", &loads)))
 
-		if _, err := builder(`datacenter = "dc-one"`); err != nil {
+		if _, err := builder("tenant-1", `datacenter = "dc-one"`); err != nil {
 			t.Fatalf("build dc-one: %v", err)
 		}
-		if _, err := builder(`datacenter = "dc-one"`); err != nil {
+		if _, err := builder("tenant-1", `datacenter = "dc-one"`); err != nil {
 			t.Fatalf("hit dc-one: %v", err)
 		}
 		if got := loads.Load(); got != 1 {
 			t.Fatalf("loads after hit = %d, want 1", got)
 		}
-		if _, err := builder(`datacenter = "dc-two"`); err != nil {
+		if _, err := builder("tenant-1", `datacenter = "dc-two"`); err != nil {
 			t.Fatalf("build dc-two: %v", err)
 		}
-		if _, err := builder(`datacenter = "dc-one"`); err != nil {
+		if _, err := builder("tenant-1", `datacenter = "dc-one"`); err != nil {
 			t.Fatalf("rebuild evicted dc-one: %v", err)
 		}
 		if got := loads.Load(); got != 3 {
 			t.Fatalf("loads after capacity-1 eviction = %d, want 3", got)
+		}
+
+		var disabledLoads atomic.Int64
+		disabledBuilder := NewCachedRuntimeBuilderWithMaxEntries(logger, executor, 0, WithAdditionalModuleSpec(countingModuleSpec("disabled_probe", &disabledLoads)))
+		rt1, err := disabledBuilder("tenant-1", `datacenter = "dc-disabled"`)
+		if err != nil {
+			t.Fatalf("disabled build 1: %v", err)
+		}
+		rt2, err := disabledBuilder("tenant-1", `datacenter = "dc-disabled"`)
+		if err != nil {
+			t.Fatalf("disabled build 2: %v", err)
+		}
+		if rt1 == rt2 {
+			t.Fatalf("maxEntries <= 0 reused runtime %p", rt1)
+		}
+		if got := disabledLoads.Load(); got != 2 {
+			t.Fatalf("disabled builder loads = %d, want 2", got)
 		}
 	})
 }
@@ -152,16 +192,16 @@ func TestRuntimeCacheLRUEvictionAndErrorsNotCached(t *testing.T) {
 			return scriptrt.NewRuntime(logger), nil
 		})
 
-		rtA, err := cache.get("cfg-a")
+		rtA, err := cache.get("t1", "cfg-a")
 		if err != nil {
 			t.Fatalf("get cfg-a: %v", err)
 		}
-		rtB, err := cache.get("cfg-b")
+		rtB, err := cache.get("t1", "cfg-b")
 		if err != nil {
 			t.Fatalf("get cfg-b: %v", err)
 		}
 		// Touch cfg-a so cfg-b becomes least recently used.
-		rtAHit, err := cache.get("cfg-a")
+		rtAHit, err := cache.get("t1", "cfg-a")
 		if err != nil {
 			t.Fatalf("hit cfg-a: %v", err)
 		}
@@ -170,7 +210,7 @@ func TestRuntimeCacheLRUEvictionAndErrorsNotCached(t *testing.T) {
 		}
 
 		// Inserting cfg-c must evict cfg-b while retaining cfg-a.
-		rtC, err := cache.get("cfg-c")
+		rtC, err := cache.get("t1", "cfg-c")
 		if err != nil {
 			t.Fatalf("get cfg-c: %v", err)
 		}
@@ -178,7 +218,7 @@ func TestRuntimeCacheLRUEvictionAndErrorsNotCached(t *testing.T) {
 			t.Fatalf("cfg-c reused unexpected runtime pointer %p", rtC)
 		}
 
-		rtAStill, err := cache.get("cfg-a")
+		rtAStill, err := cache.get("t1", "cfg-a")
 		if err != nil {
 			t.Fatalf("cfg-a after eviction: %v", err)
 		}
@@ -186,7 +226,7 @@ func TestRuntimeCacheLRUEvictionAndErrorsNotCached(t *testing.T) {
 			t.Fatalf("promoted cfg-a was evicted: got %p, want %p", rtAStill, rtA)
 		}
 
-		rtBRebuilt, err := cache.get("cfg-b")
+		rtBRebuilt, err := cache.get("t1", "cfg-b")
 		if err != nil {
 			t.Fatalf("cfg-b after eviction: %v", err)
 		}
@@ -208,17 +248,17 @@ func TestRuntimeCacheLRUEvictionAndErrorsNotCached(t *testing.T) {
 			return scriptrt.NewRuntime(logger), nil
 		})
 
-		if _, err := cache.get("flaky-cfg"); !errors.Is(err, sentinel) {
+		if _, err := cache.get("t1", "flaky-cfg"); !errors.Is(err, sentinel) {
 			t.Fatalf("first get err = %v, want %v", err, sentinel)
 		}
-		rt, err := cache.get("flaky-cfg")
+		rt, err := cache.get("t1", "flaky-cfg")
 		if err != nil {
 			t.Fatalf("retry after error failed: %v", err)
 		}
 		if rt == nil {
 			t.Fatal("retry returned nil runtime")
 		}
-		rtAgain, err := cache.get("flaky-cfg")
+		rtAgain, err := cache.get("t1", "flaky-cfg")
 		if err != nil {
 			t.Fatalf("cached get after recovery: %v", err)
 		}
@@ -233,7 +273,7 @@ func TestRuntimeCacheLRUEvictionAndErrorsNotCached(t *testing.T) {
 	t.Run("nil tenantWorkflowExecutor returns error without caching", func(t *testing.T) {
 		builder := NewCachedRuntimeBuilder(logger, nil)
 		for i := range 2 {
-			rt, err := builder(`datacenter = "dc-nil"`)
+			rt, err := builder("t1", `datacenter = "dc-nil"`)
 			if err == nil {
 				t.Fatalf("call %d succeeded with runtime %p, want error for nil executor", i, rt)
 			}
@@ -246,11 +286,11 @@ func TestRuntimeCacheLRUEvictionAndErrorsNotCached(t *testing.T) {
 			builds.Add(1)
 			return scriptrt.NewRuntime(logger), nil
 		})
-		rt1, err := cache.get("cfg")
+		rt1, err := cache.get("t1", "cfg")
 		if err != nil {
 			t.Fatalf("first get: %v", err)
 		}
-		rt2, err := cache.get("cfg")
+		rt2, err := cache.get("t1", "cfg")
 		if err != nil {
 			t.Fatalf("second get: %v", err)
 		}
@@ -292,11 +332,17 @@ func TestRuntimeCacheConcurrentMissDedup(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			results[idx], errs[idx] = cache.get("slow-cfg")
+			results[idx], errs[idx] = cache.get("t1", "slow-cfg")
 		}(i)
 	}
 
-	<-allEntered
+	select {
+	case <-allEntered:
+	case <-time.After(2 * time.Second):
+		close(release)
+		wg.Wait()
+		t.Fatalf("only %d/%d concurrent misses entered build (cache mutex likely held during build)", slowEntered.Load(), waiters)
+	}
 
 	type fastResult struct {
 		rt  *scriptrt.Runtime
@@ -304,7 +350,7 @@ func TestRuntimeCacheConcurrentMissDedup(t *testing.T) {
 	}
 	fastCh := make(chan fastResult, 1)
 	go func() {
-		rt, err := cache.get("fast-cfg")
+		rt, err := cache.get("t1", "fast-cfg")
 		fastCh <- fastResult{rt: rt, err: err}
 	}()
 
@@ -345,7 +391,7 @@ func TestRuntimeCacheConcurrentMissDedup(t *testing.T) {
 		}
 	}
 
-	cached, err := cache.get("slow-cfg")
+	cached, err := cache.get("t1", "slow-cfg")
 	if err != nil {
 		t.Fatalf("post-race get slow-cfg: %v", err)
 	}
@@ -398,7 +444,7 @@ func TestCachedRuntimeBuilderConcurrentSessions(t *testing.T) {
 			defer wg.Done()
 			<-start
 
-			rt, buildErr := builder(configTOML)
+			rt, buildErr := builder("tenant-shared", configTOML)
 			if buildErr != nil {
 				errCh <- fmt.Errorf("session %d builder: %w", idx, buildErr)
 				return
@@ -465,9 +511,9 @@ def record_own():
 }
 
 // Not parallel: overrides the process-global OTel MeterProvider to assert that
-// Starlark metric declarations from one builder call do not leak into or shadow
-// subsequent calls sharing the same cached configTOML.
-func TestCachedRuntimeBuilderIsolatesMetricsAcrossCalls(t *testing.T) {
+// two tenants with byte-identical TOML configs get isolated runtimes whose
+// Starlark metric declarations never leak across tenants.
+func TestCachedRuntimeBuilderIsolatesTenantsWithIdenticalConfig(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	prevMP := otel.GetMeterProvider()
@@ -481,46 +527,43 @@ func TestCachedRuntimeBuilderIsolatesMetricsAcrossCalls(t *testing.T) {
 	executor := workflowexec.NewTenantExecutor(workflowexec.ModeMulti)
 	builder := NewCachedRuntimeBuilder(logger, executor)
 
-	const configTOML = `datacenter = "isolated-dc"`
+	const identicalTOML = `datacenter = "identical-dc"`
 
-	// Call 1 loads a script (without recording) that declares a counter and a
-	// histogram with bounds [1, 5].
-	rtA, err := builder(configTOML)
+	rtA, err := builder("tenant-a", identicalTOML)
 	if err != nil {
-		t.Fatalf("builder call A: %v", err)
+		t.Fatalf("builder tenant-a: %v", err)
 	}
 	scriptA := &scriptrt.Script{
 		Name: "script_a.star",
 		Contents: `
-metrics.define_int_counter("only_in_a", "defined only by script A")
-metrics.define_float_histogram("shared_hist", "hist from A", [1.0, 5.0])
+metrics.define_int_counter("tenant_a_only", "defined only by tenant A")
+metrics.define_float_histogram("tenant_hist", "hist from A", [1.0, 5.0])
 `,
 	}
 	if _, loadErr := rtA.LoadScript(scriptA); loadErr != nil {
-		t.Fatalf("LoadScript A: %v", loadErr)
+		t.Fatalf("LoadScript tenant-a: %v", loadErr)
 	}
 
-	// Call 2 hits the same cached configTOML. It tries to emit "only_in_a"
-	// without declaring it (must be skipped, not leaked from A) and declares
-	// "shared_hist" with bounds [10, 20] before recording 7.0 (must use B's
-	// bounds, not A's).
-	rtB, err := builder(configTOML)
+	rtB, err := builder("tenant-b", identicalTOML)
 	if err != nil {
-		t.Fatalf("builder call B: %v", err)
+		t.Fatalf("builder tenant-b: %v", err)
+	}
+	if rtB == rtA {
+		t.Fatalf("distinct tenants with identical TOML shared runtime %p", rtB)
 	}
 	scriptB := &scriptrt.Script{
 		Name: "script_b.star",
 		Contents: `
-metrics.define_float_histogram("shared_hist", "hist from B", [10.0, 20.0])
+metrics.define_float_histogram("tenant_hist", "hist from B", [10.0, 20.0])
 
 def run():
-    metrics.increment_int_counter("only_in_a", 1)
-    metrics.record_float_histogram("shared_hist", 7.0)
+    metrics.increment_int_counter("tenant_a_only", 1)
+    metrics.record_float_histogram("tenant_hist", 7.0)
 `,
 	}
 	sessB, err := rtB.LoadScript(scriptB)
 	if err != nil {
-		t.Fatalf("LoadScript B: %v", err)
+		t.Fatalf("LoadScript tenant-b: %v", err)
 	}
 	runFn, err := sessB.GetGlobal("run")
 	if err != nil {
@@ -534,33 +577,33 @@ def run():
 		return callErr
 	})
 	if !env.IsWorkflowCompleted() || env.GetWorkflowError() != nil {
-		t.Fatalf("script B workflow failed: %v", env.GetWorkflowError())
+		t.Fatalf("tenant-b workflow failed: %v", env.GetWorkflowError())
 	}
 
 	collected := collectMetrics(t, reader)
-	if _, leaked := collected["only_in_a"]; leaked {
-		t.Fatal("counter \"only_in_a\" declared by call A leaked into call B")
+	if _, leaked := collected["tenant_a_only"]; leaked {
+		t.Fatal("counter \"tenant_a_only\" declared by tenant-a leaked into tenant-b")
 	}
 
-	histMetric, ok := collected["shared_hist"]
+	histMetric, ok := collected["tenant_hist"]
 	if !ok {
-		t.Fatal("expected \"shared_hist\" to be exported by call B")
+		t.Fatal("expected \"tenant_hist\" to be exported by tenant-b")
 	}
 	if histMetric.Description != "hist from B" {
-		t.Fatalf("shared_hist description = %q, want %q", histMetric.Description, "hist from B")
+		t.Fatalf("tenant_hist description = %q, want %q", histMetric.Description, "hist from B")
 	}
 	histData, ok := histMetric.Data.(metricdata.Histogram[float64])
 	if !ok {
-		t.Fatalf("shared_hist data type = %T, want Histogram[float64]", histMetric.Data)
+		t.Fatalf("tenant_hist data type = %T, want Histogram[float64]", histMetric.Data)
 	}
 	if len(histData.DataPoints) != 1 {
-		t.Fatalf("shared_hist data points = %d, want 1", len(histData.DataPoints))
+		t.Fatalf("tenant_hist data points = %d, want 1", len(histData.DataPoints))
 	}
 	dp := histData.DataPoints[0]
 	if !slices.Equal(dp.Bounds, []float64{10, 20}) {
-		t.Fatalf("shared_hist bounds = %v, want [10 20] (call A's bounds shadowed call B)", dp.Bounds)
+		t.Fatalf("tenant_hist bounds = %v, want [10 20]", dp.Bounds)
 	}
 	if !slices.Equal(dp.BucketCounts, []uint64{1, 0, 0}) {
-		t.Fatalf("shared_hist bucket counts = %v, want [1 0 0] for value 7.0 under [10 20]", dp.BucketCounts)
+		t.Fatalf("tenant_hist bucket counts = %v, want [1 0 0] for value 7.0 under [10 20]", dp.BucketCounts)
 	}
 }
