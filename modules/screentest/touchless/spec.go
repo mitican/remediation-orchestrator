@@ -54,15 +54,9 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 	return spec, nil
 }
 
-// PhaseSuites describes a phase's suite and the phase name used to match its validator's history.
-type PhaseSuites = pipeline.PhaseSuites
-
-// SuiteWorkflow identifies the workflow a suite runs.
-type SuiteWorkflow = pipeline.SuiteWorkflow
-
 // PipelinePhaseChain follows the passing edges from entry to terminal without
 // requiring the platform bindings used to execute the pipeline.
-func PipelinePhaseChain(raw map[string]any) ([]PhaseSuites, error) {
+func PipelinePhaseChain(raw map[string]any) ([]pipeline.PhaseValidator, error) {
 	spec, err := parsePipelineShape(raw)
 	if err != nil {
 		return nil, err
@@ -75,12 +69,12 @@ func PipelinePhaseChain(raw map[string]any) ([]PhaseSuites, error) {
 	if err != nil {
 		return nil, err
 	}
-	phases := make([]PhaseSuites, 0, len(spec.Phases))
+	phases := make([]pipeline.PhaseValidator, 0, len(spec.Phases))
 	for phase, err := range spec.passChainFrom(entry.Name) {
 		if err != nil {
 			return nil, err
 		}
-		phases = append(phases, shape[phase.Name].PhaseSuites)
+		phases = append(phases, shape[phase.Name].PhaseValidator)
 	}
 	return phases, nil
 }

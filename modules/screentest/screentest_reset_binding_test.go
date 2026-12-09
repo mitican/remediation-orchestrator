@@ -344,7 +344,7 @@ func TestResetFromPhaseSharedValidator(t *testing.T) {
 		suites[name] = map[string]any{"script_name": "test.star", "workflow_name": wf, "invocations": []any{map[string]any{"test_entry_point": map[string]any{"reference": "diag:smoke", "test_type": "SNST"}}}}
 	}
 	got, err := resetPhasesFromSpec(raw, "MNST")
-	if err != nil || len(got) != 1 || len(got[0].Validators) != 1 || got[0].Validators[0] != (pipeline.Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", PhaseName: "MNST"}) {
+	if err != nil || len(got) != 1 || got[0].Phase != pipeline.PhaseMNST || got[0].Validator != (pipeline.Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", PhaseName: "MNST"}) {
 		t.Fatalf("shared dispatch cutoff: %+v, %v", got, err)
 	}
 	if _, err := resetPhasesFromSpec(raw, "MISSING"); err == nil {

@@ -16,12 +16,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/testnames"
 )
 
-// PhaseValidators lists the validators whose results count toward a pipeline phase.
-type PhaseValidators struct {
-	Phase      PhaseType
-	Validators []Validator
-}
-
 // ResetNodesFromPhaseArgs keeps the node selection and cutoff stable across activity attempts.
 type ResetNodesFromPhaseArgs struct {
 	PipelineName            string
@@ -35,7 +29,7 @@ type ResetNodesFromPhaseArgs struct {
 
 // ResetNodesFromPhase records one phase reset across all selected nodes and suites.
 // The cutoffs also cover tests without history, so a node never needs a synthetic pass or state row.
-func ResetNodesFromPhase(ctx context.Context, tx pgx.Tx, args ResetNodesFromPhaseArgs, scope PipelineScope, phases []PhaseValidators) error {
+func ResetNodesFromPhase(ctx context.Context, tx pgx.Tx, args ResetNodesFromPhaseArgs, scope PipelineScope, phases []PhaseValidator) error {
 	reset, err := preparePhaseReset(args, scope, phases)
 	if err != nil {
 		return err
@@ -51,7 +45,7 @@ type preparedPhaseReset struct {
 	nodesByDomain map[string][]string
 }
 
-func preparePhaseReset(args ResetNodesFromPhaseArgs, scope PipelineScope, phases []PhaseValidators) (*preparedPhaseReset, error) {
+func preparePhaseReset(args ResetNodesFromPhaseArgs, scope PipelineScope, phases []PhaseValidator) (*preparedPhaseReset, error) {
 	if err := scope.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrResetValidation, err)
 	}
@@ -68,20 +62,19 @@ func preparePhaseReset(args ResetNodesFromPhaseArgs, scope PipelineScope, phases
 		reset.nodesByDomain[domain] = append(reset.nodesByDomain[domain], id)
 	}
 	for _, part := range phases {
-		if !part.Phase.Valid() || part.Phase == PhaseNone || len(part.Validators) == 0 {
-			return nil, fmt.Errorf("%w: invalid reset phase %q or empty validator list", ErrResetValidation, part.Phase)
+		if !part.Phase.Valid() || part.Phase == PhaseNone {
+			return nil, fmt.Errorf("%w: invalid reset phase %q", ErrResetValidation, part.Phase)
 		}
 		reset.phases = append(reset.phases, string(part.Phase))
-		for _, validator := range part.Validators {
-			if strings.TrimSpace(validator.ScriptName) == "" || strings.TrimSpace(validator.WorkflowName) == "" {
-				return nil, fmt.Errorf("%w: incomplete validator in phase %s", ErrResetValidation, part.Phase)
-			}
-			reset.cutoffs = append(reset.cutoffs, insertScreentestResetsArgs{
-				Scope: scope, DatacenterNodeIDs: args.DatacenterNodeIDs, ResetAt: args.ResetAt,
-				TestScriptName: validator.ScriptName, TestWorkflowName: testnames.NormalizeTestWorkflowName(validator.WorkflowName),
-				SuiteName: validator.PhaseName, ResetPhase: part.Phase,
-			})
+		validator := part.Validator
+		if strings.TrimSpace(validator.ScriptName) == "" || strings.TrimSpace(validator.WorkflowName) == "" {
+			return nil, fmt.Errorf("%w: incomplete validator in phase %s", ErrResetValidation, part.Phase)
 		}
+		reset.cutoffs = append(reset.cutoffs, insertScreentestResetsArgs{
+			Scope: scope, DatacenterNodeIDs: args.DatacenterNodeIDs, ResetAt: args.ResetAt,
+			TestScriptName: validator.ScriptName, TestWorkflowName: testnames.NormalizeTestWorkflowName(validator.WorkflowName),
+			SuiteName: validator.PhaseName, ResetPhase: part.Phase,
+		})
 	}
 	return reset, nil
 }
@@ -129,7 +122,7 @@ func (reset *preparedPhaseReset) apply(ctx context.Context, tx pgx.Tx) error {
 
 // ResetPipelineNodesFromPhase prepares cutoffs from the registered spec before opening the write transaction.
 // The caller supplies the phase parser because the touchless spec package depends on pipeline.
-func ResetPipelineNodesFromPhase(ctx context.Context, db txBeginner, args ResetNodesFromPhaseArgs, resolvePhasesToReset func(map[string]any, PhaseType) ([]PhaseValidators, error)) ([]string, error) {
+func ResetPipelineNodesFromPhase(ctx context.Context, db txBeginner, args ResetNodesFromPhaseArgs, resolvePhasesToReset func(map[string]any, PhaseType) ([]PhaseValidator, error)) ([]string, error) {
 	scope, spec, err := RegisteredSpecByName(ctx, db, args.PipelineName)
 	if err != nil {
 		return nil, err

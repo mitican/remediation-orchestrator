@@ -27,10 +27,12 @@ func TestCompareRegisteredSpecs(t *testing.T) {
 		t.Fatalf("equivalent spec: %v", err)
 	}
 	for _, tc := range []struct{ name, candidate, want string }{
+		{"missing suite", strings.Replace(spec, `"suites":["smoke"],`, "", 1), "phase SNST names no suite"},
+		{"both suite forms", strings.Replace(spec, `"suites":["smoke"]`, `"suite":"multi","suites":["smoke"]`, 1), "phase SNST declares both suite and suites"},
 		{"multiple suites", strings.Replace(spec, `["smoke"]`, `["smoke","multi"]`, 1), "phase SNST declares 2 suites"},
 		{"reversed chain", strings.NewReplacer(`"to":"MNST"`, `"to_role":"healthy"`, `"to_role":"healthy"`, `"to":"SNST"`).Replace(spec), "successor"},
-		{"dispatch becomes unscoped", strings.Replace(spec, `,"invocations":[{}]`, "", 1), "phase SNST added validator st/screen_test_dispatch"},
-		{"validator moved", strings.NewReplacer(`["smoke"]`, `["multi"]`, `["multi"]`, `["smoke"]`).Replace(spec), "phase MNST added validator st/screen_test_dispatch in suite MNST"},
+		{"dispatch becomes unscoped", strings.Replace(spec, `,"invocations":[{}]`, "", 1), "phase SNST changed validator from st/screen_test_dispatch in suite SNST to st/screen_test_dispatch"},
+		{"validator moved", strings.NewReplacer(`["smoke"]`, `["multi"]`, `["multi"]`, `["smoke"]`).Replace(spec), "phase MNST changed validator from st/screen_test_multi_node to st/screen_test_dispatch in suite MNST"},
 		{"script changed", strings.ReplaceAll(spec, `"script_name":"st"`, `"script_name":"other"`), "other/screen_test_"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

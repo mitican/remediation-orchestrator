@@ -17,31 +17,10 @@ import (
 // ErrPipelineSpecShape marks an incompatible registration for an existing pipeline.
 var ErrPipelineSpecShape = errors.New("pipeline spec shape changed")
 
-// SuiteWorkflow identifies the workflow a suite runs.
-type SuiteWorkflow struct {
-	Name         string
-	ScriptName   string
-	WorkflowName string
-}
-
-// PhaseSuites describes a phase's suite and the phase name used to match its validator's history.
-type PhaseSuites struct {
-	Phase              PhaseType
-	ValidatorPhaseName string
-	Suites             []SuiteWorkflow
-}
-
-// PhaseValidators returns the evidence identities shared by registration checks and phase resets.
-func (p PhaseSuites) PhaseValidators() PhaseValidators {
-	part := PhaseValidators{Phase: p.Phase, Validators: make([]Validator, 0, len(p.Suites))}
-	for _, suite := range p.Suites {
-		part.Validators = append(part.Validators, Validator{
-			ScriptName:   suite.ScriptName,
-			WorkflowName: testnames.NormalizeTestWorkflowName(suite.WorkflowName),
-			PhaseName:    p.ValidatorPhaseName,
-		})
-	}
-	return part
+// PhaseValidator pairs a pipeline phase with the validator whose history counts toward it.
+type PhaseValidator struct {
+	Phase     PhaseType
+	Validator Validator
 }
 
 // ValidatorPhaseName is empty for plain workflows. Dispatch workflows scope their evidence to the pipeline phase.
@@ -52,9 +31,9 @@ func ValidatorPhaseName(phase PhaseType, dispatch bool) string {
 	return ""
 }
 
-// PhaseShape describes a phase's suite and its passing edge.
+// PhaseShape describes a phase's validator and its passing edge.
 type PhaseShape struct {
-	PhaseSuites
+	PhaseValidator
 	next PhaseType
 }
 
@@ -90,28 +69,35 @@ func DecodeSpecShape(encoded []byte) (map[PhaseType]PhaseShape, error) {
 	phases := make(map[PhaseType]PhaseShape, len(spec.Phases))
 	for _, phase := range spec.Phases {
 		id := NormalizePhaseToken(phase.Name)
-		shape := PhaseShape{PhaseSuites: PhaseSuites{Phase: id}, next: NormalizePhaseToken(phase.OnPass.To)}
-		names := phase.Suites
-		if len(names) > 1 {
-			return nil, fmt.Errorf("%w: phase %s declares %d suites; a phase runs exactly one suite", ErrPipelineSpecShape, id, len(names))
-		}
-		if phase.Suite != "" {
-			names = []string{phase.Suite}
-		}
-		for _, name := range names {
-			key := NormalizePhaseToken(name)
-			suite, ok := suites[key]
-			if !ok {
-				return nil, fmt.Errorf("phase %s references unknown suite %q", phase.Name, name)
+		name := phase.Suite
+		if phase.Suites != nil {
+			if name != "" {
+				return nil, fmt.Errorf("%w: phase %s declares both suite and suites", ErrPipelineSpecShape, id)
 			}
-			shape.ValidatorPhaseName = ValidatorPhaseName(id, len(suite.Invocations) != 0)
-			shape.Suites = append(shape.Suites, SuiteWorkflow{
-				Name:         string(key),
-				ScriptName:   strings.TrimSpace(suite.ScriptName),
-				WorkflowName: strings.TrimSpace(suite.WorkflowName),
-			})
+			if len(phase.Suites) != 1 {
+				return nil, fmt.Errorf("%w: phase %s declares %d suites; a phase runs exactly one suite", ErrPipelineSpecShape, id, len(phase.Suites))
+			}
+			name = phase.Suites[0]
 		}
-		phases[id] = shape
+		key := NormalizePhaseToken(name)
+		if key == "" {
+			return nil, fmt.Errorf("%w: phase %s names no suite", ErrPipelineSpecShape, id)
+		}
+		suite, ok := suites[key]
+		if !ok {
+			return nil, fmt.Errorf("phase %s references unknown suite %q", phase.Name, name)
+		}
+		phases[id] = PhaseShape{
+			PhaseValidator: PhaseValidator{
+				Phase: id,
+				Validator: Validator{
+					PhaseName:    ValidatorPhaseName(id, len(suite.Invocations) != 0),
+					ScriptName:   strings.TrimSpace(suite.ScriptName),
+					WorkflowName: testnames.NormalizeTestWorkflowName(strings.TrimSpace(suite.WorkflowName)),
+				},
+			},
+			next: NormalizePhaseToken(phase.OnPass.To),
+		}
 	}
 	return phases, nil
 }
@@ -134,16 +120,8 @@ func compareRegisteredSpecs(previous, candidate []byte) error {
 		if old.next != current.next {
 			return fmt.Errorf("%w: phase %s successor changed from %q to %q", ErrPipelineSpecShape, phase, old.next, current.next)
 		}
-		oldValidators, currentValidators := old.PhaseValidators().Validators, current.PhaseValidators().Validators
-		for _, v := range currentValidators {
-			if !slices.Contains(oldValidators, v) {
-				return fmt.Errorf("%w: phase %s added validator %s", ErrPipelineSpecShape, phase, v.label())
-			}
-		}
-		for _, v := range oldValidators {
-			if !slices.Contains(currentValidators, v) {
-				return fmt.Errorf("%w: phase %s removed validator %s", ErrPipelineSpecShape, phase, v.label())
-			}
+		if old.Validator != current.Validator {
+			return fmt.Errorf("%w: phase %s changed validator from %s to %s", ErrPipelineSpecShape, phase, old.Validator.label(), current.Validator.label())
 		}
 		delete(before, phase)
 	}

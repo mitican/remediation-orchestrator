@@ -1239,7 +1239,11 @@ func TestPipelinePhaseChain(t *testing.T) {
 	phases := raw["phases"].([]any)
 	phases[0], phases[1] = phases[1], phases[0]
 	got, err := PipelinePhaseChain(raw)
-	if err != nil || len(got) != 2 || got[0].Phase != "SNST" || got[1].Phase != "MNST" || len(got[0].Suites) == 0 {
-		t.Fatalf("phase chain = %+v, err = %v", got, err)
+	want := []pipeline.PhaseValidator{
+		{Phase: pipeline.PhaseSNST, Validator: pipeline.Validator{ScriptName: "st", WorkflowName: "screen_test_snst"}},
+		{Phase: pipeline.PhaseMNST, Validator: pipeline.Validator{ScriptName: "st", WorkflowName: "screen_test_mnst"}},
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("phase chain = %+v, err = %v, want %+v", got, err, want)
 	}
 }

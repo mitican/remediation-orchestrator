@@ -296,9 +296,9 @@ func TestNextTickAfterResetFromPhase(t *testing.T) {
 	if !owed().Graduated {
 		t.Fatal("expected host with all passes to have graduated")
 	}
-	phases := []pipeline.PhaseValidators{
-		{Phase: "MNST", Validators: []pipeline.Validator{{ScriptName: "st", WorkflowName: "mnst"}}},
-		{Phase: "WLST", Validators: []pipeline.Validator{{ScriptName: "st", WorkflowName: "wlst"}}},
+	phases := []pipeline.PhaseValidator{
+		{Phase: "MNST", Validator: pipeline.Validator{ScriptName: "st", WorkflowName: "mnst"}},
+		{Phase: "WLST", Validator: pipeline.Validator{ScriptName: "st", WorkflowName: "wlst"}},
 	}
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		return pipeline.ResetNodesFromPhase(ctx, tx, pipeline.ResetNodesFromPhaseArgs{

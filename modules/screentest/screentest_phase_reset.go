@@ -36,20 +36,16 @@ func (sta *screentestActivities) resetNodesFromPhase(ctx context.Context, args p
 	return &phases, nil
 }
 
-func resetPhasesFromSpec(raw map[string]any, target pipeline.PhaseType) ([]pipeline.PhaseValidators, error) {
+func resetPhasesFromSpec(raw map[string]any, target pipeline.PhaseType) ([]pipeline.PhaseValidator, error) {
 	chain, err := touchless.PipelinePhaseChain(raw)
 	if err != nil {
 		return nil, err
 	}
-	start := slices.IndexFunc(chain, func(phase touchless.PhaseSuites) bool { return phase.Phase == target })
+	start := slices.IndexFunc(chain, func(phase pipeline.PhaseValidator) bool { return phase.Phase == target })
 	if start < 0 {
 		return nil, fmt.Errorf("pipeline declares no phase %q", target)
 	}
-	phases := make([]pipeline.PhaseValidators, len(chain)-start)
-	for i, phase := range chain[start:] {
-		phases[i] = phase.PhaseValidators()
-	}
-	return phases, nil
+	return chain[start:], nil
 }
 
 // The general-purpose Slurm enumerator skips empty elements. An operator's
