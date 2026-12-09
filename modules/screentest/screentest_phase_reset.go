@@ -22,11 +22,11 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 )
 
-func (sta *screentestActivities) resetDomainFromPhase(ctx context.Context, args pipeline.ResetDomainFromPhaseArgs) (*[]string, error) {
+func (sta *screentestActivities) resetNodesFromPhase(ctx context.Context, args pipeline.ResetNodesFromPhaseArgs) (*[]string, error) {
 	if actor := identity.FromContext(ctx); actor.Valid() {
 		args.CreatedBy = actor.ActorID
 	}
-	phases, err := pipeline.ResetRegisteredDomainFromPhase(ctx, sta.module.pool, args, resetPhasesFromSpec)
+	phases, err := pipeline.ResetPipelineNodesFromPhase(ctx, sta.module.pool, args, resetPhasesFromSpec)
 	if errors.Is(err, pipeline.ErrResetValidation) {
 		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
 	}
@@ -56,7 +56,7 @@ func resetPhasesFromSpec(raw map[string]any, target pipeline.PhaseType) ([]pipel
 // explicit selection must either resolve in full or fail before any writes.
 var emptyHostlistElement = regexp.MustCompile(`(^|,|\[)\s*(,|\]|$)`)
 
-func (m *Module) resetDomainFromPhase(ctx workflow.Context, name, phase, nodes string, allowCrossDomain bool) (map[string]any, error) {
+func (m *Module) resetNodesFromPhase(ctx workflow.Context, name, phase, nodes string, allowCrossDomain bool) (map[string]any, error) {
 	targetPhase := pipeline.NormalizePhaseToken(phase)
 	if strings.TrimSpace(name) == "" || targetPhase == "" {
 		return nil, fmt.Errorf("pipeline_name and phase are required")
@@ -73,7 +73,7 @@ func (m *Module) resetDomainFromPhase(ctx workflow.Context, name, phase, nodes s
 		return nil, err
 	}
 	at := workflow.Now(ctx).UTC().Truncate(time.Microsecond)
-	phases, err := m.resetDomainFromPhaseFn(ctx, pipeline.ResetDomainFromPhaseArgs{
+	phases, err := m.resetNodesFromPhaseFn(ctx, pipeline.ResetNodesFromPhaseArgs{
 		PipelineName:            name,
 		Phase:                   targetPhase,
 		DomainByHostname:        domains,

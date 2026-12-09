@@ -923,7 +923,7 @@ type Module struct {
 	getScreenTestStatusesByDatacenterNodeIDsFn temporalutil.ExecuteActivityFunc[history.GetScreenTestStatusesByDatacenterNodeIDsArgs, history.GetScreenTestStatusesByDatacenterNodeIDsResult]
 	getRunParticipantsFn                       temporalutil.ExecuteActivityFunc[history.GetRunParticipantsArgs, history.GetRunParticipantsResult]
 	getLatestHistoryEventsByRunFn              temporalutil.ExecuteActivityFunc[history.GetLatestHistoryEventsByRunArgs, history.GetLatestHistoryEventsByRunResult]
-	resetDomainFromPhaseFn                     temporalutil.ExecuteActivityFunc[pipeline.ResetDomainFromPhaseArgs, []string]
+	resetNodesFromPhaseFn                      temporalutil.ExecuteActivityFunc[pipeline.ResetNodesFromPhaseArgs, []string]
 	resetPipelineDomainFn                      temporalutil.ExecuteActivityFunc[pipeline.ResetPipelineDomainArgs, pipeline.ResetPipelineDomainResult]
 	resetPipelineTestsFn                       temporalutil.ExecuteActivityFunc[pipeline.ResetPipelineTestsArgs, pipeline.ResetPipelineTestsResult]
 	applyNodeTransitionFn                      temporalutil.ExecuteActivityFunc[pipeline.ApplyNodeTransitionArgs, pipeline.ApplyNodeTransitionResult]
@@ -1656,7 +1656,7 @@ func NewModule(
 	// The batch transition activity resolves hostnames with the same resolver history writes
 	// use, so transitions and history rows attribute a hostname to the same registry node.
 	pipelineActivities := pipeline.NewActivities(pool, mainStore, hm.resolveDatacenterNodeIDsForHistory)
-	hm.resetDomainFromPhaseFn = temporalutil.RegisterActivity(w, "screentest", "reset_domain_from_phase", ha.resetDomainFromPhase, temporalutil.DefaultFastTimeout)
+	hm.resetNodesFromPhaseFn = temporalutil.RegisterActivity(w, "screentest", "reset_domain_from_phase", ha.resetNodesFromPhase, temporalutil.DefaultFastTimeout)
 	hm.resetPipelineDomainFn = temporalutil.RegisterActivity(w, "screentest", "reset_pipeline_domain",
 		pipelineActivities.ResetPipelineDomain, temporalutil.DefaultFastTimeout)
 	hm.resetPipelineTestsFn = temporalutil.RegisterActivity(w, "screentest", "reset_pipeline_domain_test",
@@ -2459,7 +2459,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "allow_cross_domain", Doc: "Allow selected hosts to span topology domains. Defaults to false.", Optional: true, Default: false},
 			},
 			[]scriptrt.Return{{Name: "result", Doc: "Dictionary with pipeline_name, phases in pipeline order, sorted reset_hostnames, and the reset_at timestamp."}},
-			m.resetDomainFromPhase,
+			m.resetNodesFromPhase,
 		),
 		"pipeline_reset_domain": scriptrt.MakeStarFn(
 			"Records a reset timestamp for every node in the topology domain containing the given hostname, scoped to the (pipeline_script_name, pipeline_entrypoint_name) pipeline. Subsequent calls to get_status for the same pipeline with apply_resets=True will only consider screentest events that occurred after the most recent reset per node. The reset also closes the domain's threshold override and the overrides of the racks its nodes sit in.",

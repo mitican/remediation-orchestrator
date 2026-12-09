@@ -522,9 +522,9 @@ func testPhaseResetUsesOriginallyResolvedPipeline(t *testing.T, f *registryFixtu
 	scope := PipelineScope{ScriptName: "reset.star", EntrypointName: "main"}
 	version := f.script(t, scope.ScriptName)
 	f.register(t, tick(t, version, scope, "reset", "first"))
-	args := ResetDomainFromPhaseArgs{PipelineName: "reset", Phase: PhaseMNST, DomainName: "domain", DatacenterNodeIDs: []string{"node"}, CreatedBy: "operator", ResetAt: time.Now()}
+	args := ResetNodesFromPhaseArgs{PipelineName: "reset", Phase: PhaseMNST, DomainName: "domain", DatacenterNodeIDs: []string{"node"}, CreatedBy: "operator", ResetAt: time.Now()}
 	beforeWrite := &failNthBegin{txBeginner: f.pool, failOn: 1}
-	_, err := ResetRegisteredDomainFromPhase(f.ctx, beforeWrite, args, func(_ map[string]any, phase PhaseType) ([]PhaseValidators, error) {
+	_, err := ResetPipelineNodesFromPhase(f.ctx, beforeWrite, args, func(_ map[string]any, phase PhaseType) ([]PhaseValidators, error) {
 		return []PhaseValidators{{Phase: phase, Validators: []Validator{{ScriptName: "test.star"}}}}, nil
 	})
 	if !errors.Is(err, ErrResetValidation) || beforeWrite.calls != 0 {
@@ -536,7 +536,7 @@ func testPhaseResetUsesOriginallyResolvedPipeline(t *testing.T, f *registryFixtu
 		f.register(t, tick(t, f.script(t, other.ScriptName), other, "reset", "second"))
 		return []PhaseValidators{{Phase: phase, Validators: []Validator{{ScriptName: "test.star", WorkflowName: spec["knob"].(string)}}}}, nil
 	}
-	if _, err = ResetRegisteredDomainFromPhase(f.ctx, f.pool, args, resolve); err != nil {
+	if _, err = ResetPipelineNodesFromPhase(f.ctx, f.pool, args, resolve); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := f.pool.Query(f.ctx, `

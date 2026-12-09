@@ -5417,9 +5417,9 @@ func TestBatchApplyNodeTransitionRejectsBlankScopeAndWritesNothing(t *testing.T)
 	}
 }
 
-func applyTestPhaseReset(ctx context.Context, pool *pgxpool.Pool, args ResetDomainFromPhaseArgs, scope PipelineScope, phases []PhaseValidators) error {
+func applyTestPhaseReset(ctx context.Context, pool *pgxpool.Pool, args ResetNodesFromPhaseArgs, scope PipelineScope, phases []PhaseValidators) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		return ResetDomainFromPhase(ctx, tx, args, scope, phases)
+		return ResetNodesFromPhase(ctx, tx, args, scope, phases)
 	})
 }
 
@@ -5427,7 +5427,7 @@ func TestResetFromPhase(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 	for name, test := range map[string]func(*testing.T, *pgxpool.Pool){
-		"atomic reset":                         testResetDomainFromPhaseAtomic,
+		"atomic reset":                         testResetNodesFromPhaseAtomic,
 		"preserves earlier pass":               testResetFromPhasePreservesEarlierPass,
 		"rejects outstanding breakfix handoff": testResetFromPhaseRejectsOutstandingBreakfixHandoff,
 	} {
@@ -5437,7 +5437,7 @@ func TestResetFromPhase(t *testing.T) {
 	}
 }
 
-func testResetDomainFromPhaseAtomic(t *testing.T, pool *pgxpool.Pool) {
+func testResetNodesFromPhaseAtomic(t *testing.T, pool *pgxpool.Pool) {
 	tenant := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenant.String())
 	scope := PipelineScope{ScriptName: "reset.star", EntrypointName: "main"}
@@ -5449,7 +5449,7 @@ func testResetDomainFromPhaseAtomic(t *testing.T, pool *pgxpool.Pool) {
 		{Phase: "MNST", Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mnst"}}},
 		{Phase: "MRST", Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mrst", PhaseName: "late"}}},
 	}
-	args := ResetDomainFromPhaseArgs{
+	args := ResetNodesFromPhaseArgs{
 		DomainName: "domain", DatacenterNodeIDs: []string{"early", "target", "later", "missing"},
 		DatacenterNodeHostnames: map[string]string{"early": "h1", "target": "h2", "later": "h3", "missing": "h4"},
 		CreatedBy:               "operator", ResetAt: at,
@@ -5512,7 +5512,7 @@ func testResetFromPhasePreservesEarlierPass(t *testing.T, pool *pgxpool.Pool) {
 		{Phase: PhaseMNST, Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mnst"}}},
 		{Phase: PhaseMRST, Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mrst"}}},
 	}
-	args := ResetDomainFromPhaseArgs{CreatedBy: "operator", DomainName: "domain", ResetAt: time.Now().Add(time.Minute), DatacenterNodeIDs: []string{"node"}, DatacenterNodeHostnames: map[string]string{"node": "host"}}
+	args := ResetNodesFromPhaseArgs{CreatedBy: "operator", DomainName: "domain", ResetAt: time.Now().Add(time.Minute), DatacenterNodeIDs: []string{"node"}, DatacenterNodeHostnames: map[string]string{"node": "host"}}
 	if err := applyTestPhaseReset(ctx, pool, args, scope, phases); err != nil {
 		t.Fatal(err)
 	}
@@ -5546,7 +5546,7 @@ func testResetFromPhaseRejectsOutstandingBreakfixHandoff(t *testing.T, pool *pgx
 	phases := []PhaseValidators{
 		{Phase: PhaseMNST, Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mnst"}}},
 	}
-	args := ResetDomainFromPhaseArgs{
+	args := ResetNodesFromPhaseArgs{
 		CreatedBy: "operator", DomainByHostname: map[string]string{"peer-host": "domain-a", "away-host": "domain-b"}, ResetAt: time.Now().UTC().Truncate(time.Microsecond),
 		DatacenterNodeIDs: []string{"peer", "away"}, DatacenterNodeHostnames: map[string]string{"peer": "peer-host", "away": "away-host"},
 	}

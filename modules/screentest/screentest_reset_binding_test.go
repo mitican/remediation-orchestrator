@@ -34,7 +34,7 @@ type resetBindingRun struct {
 	domainReads []getHostnamesInDomainArgs
 	domainReset []pipeline.ResetPipelineDomainArgs
 	testsReset  []pipeline.ResetPipelineTestsArgs
-	phasesReset []pipeline.ResetDomainFromPhaseArgs
+	phasesReset []pipeline.ResetNodesFromPhaseArgs
 	err         error
 }
 
@@ -80,16 +80,16 @@ func runResetWithStore(t *testing.T, starBody string, pool *pgxpool.Pool, tenant
 	}
 
 	m := &Module{config: &ModuleConfig{}, nodeRegistryProvider: registry}
-	write := func(_ context.Context, args pipeline.ResetDomainFromPhaseArgs) (*[]string, error) {
+	write := func(_ context.Context, args pipeline.ResetNodesFromPhaseArgs) (*[]string, error) {
 		run.phasesReset = append(run.phasesReset, args)
 		return &[]string{"MNST", "MRST"}, nil
 	}
 	if pool != nil {
 		m.pool = pool
 		activities := &screentestActivities{module: m}
-		write = func(ctx context.Context, args pipeline.ResetDomainFromPhaseArgs) (*[]string, error) {
+		write = func(ctx context.Context, args pipeline.ResetNodesFromPhaseArgs) (*[]string, error) {
 			run.phasesReset = append(run.phasesReset, args)
-			return activities.resetDomainFromPhase(tenantcontext.WithTenantUUIDInContext(ctx, tenant), args)
+			return activities.resetNodesFromPhase(tenantcontext.WithTenantUUIDInContext(ctx, tenant), args)
 		}
 	}
 	locations := func(_ context.Context, args getNodeLocationsArgs) (*getNodeLocationsResult, error) {
@@ -105,7 +105,7 @@ func runResetWithStore(t *testing.T, starBody string, pool *pgxpool.Pool, tenant
 	}
 	m.getNodeLocationsFn = temporalutil.NewExecuteActivityFunc("screentest", "locations", locations, temporalutil.DefaultFastTimeout)
 	env.RegisterActivityWithOptions(locations, activity.RegisterOptions{Name: "screentest/locations"})
-	m.resetDomainFromPhaseFn = temporalutil.NewExecuteActivityFunc("screentest", "reset_domain_from_phase", write, temporalutil.DefaultFastTimeout)
+	m.resetNodesFromPhaseFn = temporalutil.NewExecuteActivityFunc("screentest", "reset_domain_from_phase", write, temporalutil.DefaultFastTimeout)
 	env.RegisterActivityWithOptions(write, activity.RegisterOptions{Name: "screentest/reset_domain_from_phase"})
 	m.getHostnamesInDomainFn = temporalutil.NewExecuteActivityFunc("screentest", "get_hostnames_in_domain", readFn, temporalutil.DefaultFastTimeout)
 	m.resetPipelineDomainFn = temporalutil.NewExecuteActivityFunc("screentest", "reset_pipeline_domain", resetDomainFn, temporalutil.DefaultFastTimeout)
@@ -275,7 +275,7 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 		}
 	}
 	activities := &screentestActivities{module: &Module{pool: pool}}
-	_, err := activities.resetDomainFromPhase(ctx, pipeline.ResetDomainFromPhaseArgs{PipelineName: "test", Phase: "MNST"})
+	_, err := activities.resetNodesFromPhase(ctx, pipeline.ResetNodesFromPhaseArgs{PipelineName: "test", Phase: "MNST"})
 	var appErr *temporal.ApplicationError
 	if !errors.As(err, &appErr) || appErr.Type() != "InvalidArgument" || !appErr.NonRetryable() {
 		t.Fatalf("missing active registration: got %v, want non-retryable InvalidArgument", err)
@@ -316,7 +316,7 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 	}
 	register(spec)
 	retry := run.phasesReset[0]
-	_, err = activities.resetDomainFromPhase(ctx, retry)
+	_, err = activities.resetNodesFromPhase(ctx, retry)
 	if err != nil {
 		t.Fatal(err)
 	}

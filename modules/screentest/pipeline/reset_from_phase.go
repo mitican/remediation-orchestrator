@@ -22,8 +22,8 @@ type PhaseValidators struct {
 	Validators []Validator
 }
 
-// ResetDomainFromPhaseArgs keeps the node selection and cutoff stable across activity attempts.
-type ResetDomainFromPhaseArgs struct {
+// ResetNodesFromPhaseArgs keeps the node selection and cutoff stable across activity attempts.
+type ResetNodesFromPhaseArgs struct {
 	PipelineName            string
 	Phase                   PhaseType
 	DomainName              string // Single-domain payloads recorded before cross-domain resets.
@@ -34,9 +34,9 @@ type ResetDomainFromPhaseArgs struct {
 	ResetAt                 time.Time
 }
 
-// ResetDomainFromPhase records one phase reset across all selected nodes and suites.
+// ResetNodesFromPhase records one phase reset across all selected nodes and suites.
 // The cutoffs also cover tests without history, so a node never needs a synthetic pass or state row.
-func ResetDomainFromPhase(ctx context.Context, tx pgx.Tx, args ResetDomainFromPhaseArgs, scope PipelineScope, phases []PhaseValidators) error {
+func ResetNodesFromPhase(ctx context.Context, tx pgx.Tx, args ResetNodesFromPhaseArgs, scope PipelineScope, phases []PhaseValidators) error {
 	reset, err := preparePhaseReset(args, scope, phases)
 	if err != nil {
 		return err
@@ -45,14 +45,14 @@ func ResetDomainFromPhase(ctx context.Context, tx pgx.Tx, args ResetDomainFromPh
 }
 
 type preparedPhaseReset struct {
-	args          ResetDomainFromPhaseArgs
+	args          ResetNodesFromPhaseArgs
 	scope         PipelineScope
 	phases        []string
 	cutoffs       []insertScreentestResetsArgs
 	nodesByDomain map[string][]string
 }
 
-func preparePhaseReset(args ResetDomainFromPhaseArgs, scope PipelineScope, phases []PhaseValidators) (*preparedPhaseReset, error) {
+func preparePhaseReset(args ResetNodesFromPhaseArgs, scope PipelineScope, phases []PhaseValidators) (*preparedPhaseReset, error) {
 	if err := scope.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrResetValidation, err)
 	}
@@ -131,9 +131,9 @@ func (reset *preparedPhaseReset) apply(ctx context.Context, tx pgx.Tx) error {
 	return rewindNodeStateFromPhase(ctx, tx, tenant, reset.scope, args.DatacenterNodeIDs, reset.phases, args.ResetAt)
 }
 
-// ResetRegisteredDomainFromPhase prepares cutoffs from the registered spec before opening the write transaction.
+// ResetPipelineNodesFromPhase prepares cutoffs from the registered spec before opening the write transaction.
 // The caller supplies the phase parser because the touchless spec package depends on pipeline.
-func ResetRegisteredDomainFromPhase(ctx context.Context, db txBeginner, args ResetDomainFromPhaseArgs, resolvePhasesToReset func(map[string]any, PhaseType) ([]PhaseValidators, error)) ([]string, error) {
+func ResetPipelineNodesFromPhase(ctx context.Context, db txBeginner, args ResetNodesFromPhaseArgs, resolvePhasesToReset func(map[string]any, PhaseType) ([]PhaseValidators, error)) ([]string, error) {
 	scope, spec, err := RegisteredSpecByName(ctx, db, args.PipelineName)
 	if err != nil {
 		return nil, err
