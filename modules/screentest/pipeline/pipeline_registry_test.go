@@ -206,9 +206,14 @@ func testConcurrentSpecRegistration(t *testing.T, f *registryFixture) {
 	if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM screentest_pipeline_specs WHERE script_id=$1`, version).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("registered specs = %d, err = %v, want one", count, err)
 	}
-	// A new script version may introduce an entirely different phase chain.
 	args.ScriptID = f.script(t, registryScope.ScriptName)
 	args.Spec = testSpec(t, "nightly", []SpecPhase{{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain}})
+	if err := RegisterPipeline(f.ctx, f.pool, args); !errors.Is(err, ErrPipelineSpecShape) {
+		t.Fatalf("new version changed the phase chain: got %v, want a shape conflict", err)
+	}
+	args.Scope.EntrypointName = "other"
+	args.Name = "other"
+	args.Spec = testSpec(t, args.Name, []SpecPhase{{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain}})
 	f.register(t, args)
 }
 
@@ -383,7 +388,7 @@ func testSpecPhasesReadsTheActiveScriptsSpec(t *testing.T, f *registryFixture) {
 	older := f.script(t, registryScope.ScriptName)
 	active := f.script(t, registryScope.ScriptName)
 	activePhases := []SpecPhase{{Name: PhaseSNST, ScopeLevel: ScopeLevelDomain}}
-	olderPhases := []SpecPhase{{Name: PhaseFastInRack, ScopeLevel: ScopeLevelRack}}
+	olderPhases := []SpecPhase{{Name: PhaseSNST, ScopeLevel: ScopeLevelRack}}
 	f.registerPhases(t, active, activePhases)
 	f.registerPhases(t, older, olderPhases)
 	// the older script's spec is the newer record, so the fallback below
@@ -455,8 +460,8 @@ func testThresholdOverridePhasesComeFromTheSpec(t *testing.T, f *registryFixture
 	}
 }
 
-// an override dangles once the spec the active script ticks with drops its
-// phase or files it at another level
+// Legacy overrides can reference an absent phase. A current override can
+// also dangle when a new script version changes its phase's grouping.
 func testThresholdOverrideDanglesAgainstTheActiveSpec(t *testing.T, f *registryFixture) {
 	f.activeTenant(t)
 	f.registerPhases(t, f.script(t, registryScope.ScriptName), []SpecPhase{
@@ -468,7 +473,13 @@ func testThresholdOverrideDanglesAgainstTheActiveSpec(t *testing.T, f *registryF
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.pool.Exec(f.ctx, `
+		UPDATE screentest_pipeline_domain_threshold_overrides SET phase = 'WLST'
+		WHERE tenant_uuid = @tenant_uuid AND phase = 'MNST'`, pgx.NamedArgs{"tenant_uuid": f.tenant}); err != nil {
+		t.Fatal(err)
+	}
 	f.registerPhases(t, f.script(t, registryScope.ScriptName), []SpecPhase{
+		{Name: PhaseMNST, ScopeLevel: ScopeLevelDomain},
 		{Name: PhaseFastInRack, ScopeLevel: ScopeLevelDomain},
 	})
 	active, err := GetActivePipelineDomainThresholdOverrides(f.ctx, f.pool, GetActivePipelineDomainThresholdOverridesArgs{Scope: registryScope})

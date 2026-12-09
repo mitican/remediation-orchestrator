@@ -14,7 +14,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/testnames"
 )
 
-// ErrPipelineSpecShape marks an incompatible registration for an existing script version.
+// ErrPipelineSpecShape marks an incompatible registration for an existing pipeline.
 var ErrPipelineSpecShape = errors.New("pipeline spec shape changed")
 
 type registeredPhaseShape struct {

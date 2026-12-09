@@ -307,18 +307,21 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 	if !errors.As(err, &appErr) || !appErr.NonRetryable() || !strings.Contains(err.Error(), "MNST") || !strings.Contains(err.Error(), "screen_test_different") {
 		t.Fatalf("changed MNST validator: got %v, want a non-retryable registration conflict naming the validator", err)
 	}
-	// A retry uses the newly active version while keeping the original cutoff.
 	if err = pool.QueryRow(ctx, `INSERT INTO scripts (tenant_uuid, name, contents) VALUES ($1, $2, '# updated') RETURNING id`, tenant, scope.ScriptName).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	register(changed)
+	args.ScriptID = version
+	if err = pipeline.RegisterPipeline(ctx, pool, args); !errors.Is(err, pipeline.ErrPipelineSpecShape) {
+		t.Fatalf("new version changed the MNST validator: got %v, want a shape conflict", err)
+	}
+	register(spec)
 	retry := run.phasesReset[0]
 	_, err = activities.resetDomainFromPhase(ctx, retry)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid=$1 AND reset_at=$2 AND reset_phase='MNST' AND test_workflow_name='screen_test_different'`, tenant, retry.ResetAt).Scan(&n); err != nil || n != 2 {
-		t.Fatalf("expected two cutoffs for the new validator at the original reset time, got %d: %v", n, err)
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid=$1`, tenant).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("retried reset: got %d cutoffs, %v, want only the two original cutoffs", n, err)
 	}
 }
 
