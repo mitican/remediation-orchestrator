@@ -138,36 +138,16 @@ func TestRuntimeCacheHitAndDistinctConfigs(t *testing.T) {
 		}
 	})
 
-	t.Run("NewCachedRuntimeBuilderWithMaxEntries enforces custom capacity and disabled mode", func(t *testing.T) {
-		var loads atomic.Int64
-		builder := NewCachedRuntimeBuilderWithMaxEntries(logger, executor, 1, WithAdditionalModuleSpec(countingModuleSpec("cap_probe", &loads)))
-
-		if _, err := builder("tenant-1", `datacenter = "dc-one"`); err != nil {
-			t.Fatalf("build dc-one: %v", err)
-		}
-		if _, err := builder("tenant-1", `datacenter = "dc-one"`); err != nil {
-			t.Fatalf("hit dc-one: %v", err)
-		}
-		if got := loads.Load(); got != 1 {
-			t.Fatalf("loads after hit = %d, want 1", got)
-		}
-		if _, err := builder("tenant-1", `datacenter = "dc-two"`); err != nil {
-			t.Fatalf("build dc-two: %v", err)
-		}
-		if _, err := builder("tenant-1", `datacenter = "dc-one"`); err != nil {
-			t.Fatalf("rebuild evicted dc-one: %v", err)
-		}
-		if got := loads.Load(); got != 3 {
-			t.Fatalf("loads after capacity-1 eviction = %d, want 3", got)
-		}
-
+	t.Run("non-positive maxEntries disables caching", func(t *testing.T) {
 		var disabledLoads atomic.Int64
-		disabledBuilder := NewCachedRuntimeBuilderWithMaxEntries(logger, executor, 0, WithAdditionalModuleSpec(countingModuleSpec("disabled_probe", &disabledLoads)))
-		rt1, err := disabledBuilder("tenant-1", `datacenter = "dc-disabled"`)
+		cache := newRuntimeCache(0, func(configTOML string) (*scriptrt.Runtime, error) {
+			return ConstructRuntimeFromTOML(logger, configTOML, executor, WithAdditionalModuleSpec(countingModuleSpec("disabled_probe", &disabledLoads)))
+		})
+		rt1, err := cache.get("tenant-1", `datacenter = "dc-disabled"`)
 		if err != nil {
 			t.Fatalf("disabled build 1: %v", err)
 		}
-		rt2, err := disabledBuilder("tenant-1", `datacenter = "dc-disabled"`)
+		rt2, err := cache.get("tenant-1", `datacenter = "dc-disabled"`)
 		if err != nil {
 			t.Fatalf("disabled build 2: %v", err)
 		}

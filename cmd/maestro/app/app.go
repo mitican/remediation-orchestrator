@@ -803,17 +803,10 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		return err
 	}
 
-	// Initialize script indexer (always enabled) with its own smaller runtime
-	// cache so bulk historical replays reuse repeated configs without evicting
-	// active tenants from the live runtime cache.
-	const indexerRuntimeCacheMaxEntries = 32
-	indexerCachedRuntimeBuilder := moduleloader.NewCachedRuntimeBuilderWithMaxEntries(logger, tenantWorkflowExecutor, indexerRuntimeCacheMaxEntries)
-	scriptindexer.New(
-		ctx, pgxStore, pgxStore.Pool(), c, rt, logger,
-		scriptindexer.DefaultConfig(), temporalWorker, authMux,
-		tenantWorkflowExecutor, uncachedRuntimeBuilder,
-		scriptworkflow.WithReplayTenantRuntimeBuilder(indexerCachedRuntimeBuilder),
-	)
+	// Initialize script indexer (always enabled). Keep it uncached so bulk
+	// historical replays retain no runtime heap and never evict active tenants
+	// from the live runtime cache.
+	scriptindexer.New(ctx, pgxStore, pgxStore.Pool(), c, rt, logger, scriptindexer.DefaultConfig(), temporalWorker, authMux, tenantWorkflowExecutor, uncachedRuntimeBuilder)
 
 	// Initialize temporal workflow indexer
 	err = temporalindexer.SetupTemporalWorkflowIndexer(ctx, pgxStore, pgxStore.Pool(), c, temporalindexer.DefaultConfig(),

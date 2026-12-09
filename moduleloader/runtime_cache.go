@@ -112,22 +112,8 @@ func NewCachedRuntimeBuilder(
 	tenantWorkflowExecutor *workflowexec.TenantExecutor,
 	opts ...DynamicDefinitionOption,
 ) func(tenantID, configTOML string) (*scriptrt.Runtime, error) {
-	return NewCachedRuntimeBuilderWithMaxEntries(logger, tenantWorkflowExecutor, defaultRuntimeCacheMaxEntries, opts...)
-}
-
-// NewCachedRuntimeBuilderWithMaxEntries behaves like NewCachedRuntimeBuilder
-// with an explicit entry-count cap. A non-positive maxEntries disables caching
-// and constructs a fresh runtime on every call. Callers with high config churn
-// (such as historical replay indexers) can use a separate smaller cache so they
-// never evict live tenant runtimes.
-func NewCachedRuntimeBuilderWithMaxEntries(
-	logger *slog.Logger,
-	tenantWorkflowExecutor *workflowexec.TenantExecutor,
-	maxEntries int,
-	opts ...DynamicDefinitionOption,
-) func(tenantID, configTOML string) (*scriptrt.Runtime, error) {
 	clonedOpts := slices.Clone(opts)
-	cache := newRuntimeCache(maxEntries, func(configTOML string) (*scriptrt.Runtime, error) {
+	cache := newRuntimeCache(defaultRuntimeCacheMaxEntries, func(configTOML string) (*scriptrt.Runtime, error) {
 		return ConstructRuntimeFromTOML(logger, configTOML, tenantWorkflowExecutor, clonedOpts...)
 	})
 	return cache.get
