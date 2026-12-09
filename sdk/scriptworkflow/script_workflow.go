@@ -111,17 +111,13 @@ func withRuntimeBuilder(runtimeBuilder RuntimeBuilder) WorkflowRunnerOption {
 
 // WithTenantRuntimeBuilder configures a tenant-keyed runtime builder
 // (typically backed by a bounded LRU cache) used for normal active-config runs
-// (zero ConfigRef). Pinned-ref runs (onboarding draft smoke tests) bypass it
-// and use runtimeBuilder instead so one-shot drafts never enter the live cache.
+// (zero ConfigRef). NewWorkflowRunner requires a non-nil runtimeBuilder
+// alongside it so pinned-ref runs (onboarding draft smoke tests) bypass the
+// live cache and never admit one-shot drafts.
 func WithTenantRuntimeBuilder(builder TenantRuntimeBuilder) WorkflowRunnerOption {
 	return func(wr *WorkflowRunner) {
 		wr.tenantRuntimeBuilder = builder
 	}
-}
-
-// TenantRuntimeBuilder returns the configured tenant-keyed runtime builder, if any.
-func (wr *WorkflowRunner) TenantRuntimeBuilder() TenantRuntimeBuilder {
-	return wr.tenantRuntimeBuilder
 }
 
 func (wr *WorkflowRunner) hasRuntimeBuilder() bool {
@@ -132,10 +128,13 @@ func (wr *WorkflowRunner) buildRuntime(tenantID string, ref tenant.ConfigRef, co
 	if ref.IsZero() && wr.tenantRuntimeBuilder != nil {
 		return wr.tenantRuntimeBuilder(tenantID, configTOML)
 	}
-	if wr.runtimeBuilder != nil {
-		return wr.runtimeBuilder(configTOML)
+	if wr.runtimeBuilder == nil {
+		if !ref.IsZero() {
+			return nil, fmt.Errorf("pinned config ref requires an uncached runtimeBuilder")
+		}
+		return nil, fmt.Errorf("runtimeBuilder is not configured")
 	}
-	return wr.tenantRuntimeBuilder(tenantID, configTOML)
+	return wr.runtimeBuilder(configTOML)
 }
 
 func formatDependencyResolutionSummary(resolutions []scriptrt.DependencyResolution) string {
@@ -169,6 +168,9 @@ func NewWorkflowRunner(
 	// Apply options
 	for _, opt := range opts {
 		opt(wr)
+	}
+	if wr.tenantRuntimeBuilder != nil && wr.runtimeBuilder == nil {
+		return nil, fmt.Errorf("WithTenantRuntimeBuilder requires a non-nil runtimeBuilder")
 	}
 
 	// Initialize activities
@@ -289,6 +291,9 @@ func NewWorkflowRunnerForReplayer(rt *scriptrt.Runtime, temporalClient client.Cl
 	// Apply options
 	for _, opt := range opts {
 		opt(wr)
+	}
+	if wr.tenantRuntimeBuilder != nil && wr.runtimeBuilder == nil {
+		return nil, fmt.Errorf("WithTenantRuntimeBuilder requires a non-nil runtimeBuilder")
 	}
 
 	noopMeter := noop.NewMeterProvider().Meter("maestro-script-workflow")

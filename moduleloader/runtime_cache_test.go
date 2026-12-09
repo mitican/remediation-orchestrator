@@ -138,24 +138,22 @@ func TestRuntimeCacheHitAndDistinctConfigs(t *testing.T) {
 		}
 	})
 
-	t.Run("non-positive maxEntries disables caching", func(t *testing.T) {
-		var disabledLoads atomic.Int64
-		cache := newRuntimeCache(0, func(configTOML string) (*scriptrt.Runtime, error) {
-			return ConstructRuntimeFromTOML(logger, configTOML, executor, WithAdditionalModuleSpec(countingModuleSpec("disabled_probe", &disabledLoads)))
-		})
-		rt1, err := cache.get("tenant-1", `datacenter = "dc-disabled"`)
+	t.Run("empty tenantID bypasses cache", func(t *testing.T) {
+		var bypassLoads atomic.Int64
+		bypassBuilder := NewCachedRuntimeBuilder(logger, executor, WithAdditionalModuleSpec(countingModuleSpec("empty_tenant_probe", &bypassLoads)))
+		rt1, err := bypassBuilder("", `datacenter = "dc-empty-tenant"`)
 		if err != nil {
-			t.Fatalf("disabled build 1: %v", err)
+			t.Fatalf("empty tenant build 1: %v", err)
 		}
-		rt2, err := cache.get("tenant-1", `datacenter = "dc-disabled"`)
+		rt2, err := bypassBuilder("", `datacenter = "dc-empty-tenant"`)
 		if err != nil {
-			t.Fatalf("disabled build 2: %v", err)
+			t.Fatalf("empty tenant build 2: %v", err)
 		}
 		if rt1 == rt2 {
-			t.Fatalf("maxEntries <= 0 reused runtime %p", rt1)
+			t.Fatalf("empty tenantID reused runtime %p", rt1)
 		}
-		if got := disabledLoads.Load(); got != 2 {
-			t.Fatalf("disabled builder loads = %d, want 2", got)
+		if got := bypassLoads.Load(); got != 2 {
+			t.Fatalf("empty tenantID loads = %d, want 2", got)
 		}
 	})
 }
@@ -416,6 +414,7 @@ func TestCachedRuntimeBuilderConcurrentSessions(t *testing.T) {
 	const sessions = 6
 	start := make(chan struct{})
 	errCh := make(chan error, sessions)
+	gotRuntimes := make([]*scriptrt.Runtime, sessions)
 	var wg sync.WaitGroup
 
 	for i := range sessions {
@@ -429,6 +428,7 @@ func TestCachedRuntimeBuilderConcurrentSessions(t *testing.T) {
 				errCh <- fmt.Errorf("session %d builder: %w", idx, buildErr)
 				return
 			}
+			gotRuntimes[idx] = rt
 
 			ownMetric := fmt.Sprintf("session_%d_counter", idx)
 			script := &scriptrt.Script{
@@ -471,6 +471,14 @@ def record_own():
 
 	for runErr := range errCh {
 		t.Error(runErr)
+	}
+	if t.Failed() {
+		return
+	}
+	for i := 1; i < sessions; i++ {
+		if gotRuntimes[i] != gotRuntimes[0] {
+			t.Fatalf("session %d got runtime %p, want shared cached runtime %p", i, gotRuntimes[i], gotRuntimes[0])
+		}
 	}
 
 	collected := collectMetrics(t, reader)

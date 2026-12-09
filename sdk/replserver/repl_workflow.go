@@ -166,23 +166,11 @@ func GetREPLWorkflow(rr *REPLRunner) func(ctx workflow.Context, args REPLWorkflo
 		// remainder of their run, but that's better than non-deterministic replay.
 		runtime := rr.Runtime
 		if v := workflow.GetVersion(ctx, "mt-runtime-builder", workflow.DefaultVersion, 1); v != workflow.DefaultVersion && args.IsMTSession {
-			if rr.runtimeBuilder == nil && rr.tenantRuntimeBuilder == nil {
+			if rr.runtimeBuilder == nil {
 				updateFinalStatus(SessionStatusFailed)
 				return fmt.Errorf("MT session requires a runtime builder but none is configured")
 			}
-			var (
-				tenantRuntime *scriptrt.Runtime
-				err           error
-			)
-			if rr.tenantRuntimeBuilder != nil {
-				tenantID := tenantcontext.FromWorkflowContext(ctx)
-				if tenantID == "" {
-					tenantID = args.TenantUUID
-				}
-				tenantRuntime, err = rr.tenantRuntimeBuilder(tenantID, args.ConfigTOML)
-			} else {
-				tenantRuntime, err = rr.runtimeBuilder(args.ConfigTOML)
-			}
+			tenantRuntime, err := rr.runtimeBuilder(args.ConfigTOML)
 			if err != nil {
 				updateFinalStatus(SessionStatusFailed)
 				return fmt.Errorf("failed to build tenant runtime: %w", err)

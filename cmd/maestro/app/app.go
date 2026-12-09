@@ -711,7 +711,7 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		tenantRT, constructErr := moduleloader.ConstructRuntimeFromTOML(logger, snap.ConfigTOML, tenantWorkflowExecutor)
+		tenantRT, constructErr := uncachedRuntimeBuilder(snap.ConfigTOML)
 		if constructErr != nil {
 			return nil, fmt.Errorf("%w: %w", core.ErrRequestedConfigVersionCannotLoadScript, constructErr)
 		}
@@ -816,6 +816,9 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		return fmt.Errorf("failed to setup temporal workflow indexer: %w", err)
 	}
 
+	// Keep REPL uncached: sessions are interactive and bounded in lifetime, and
+	// keeping them off the live cache prevents ad-hoc cells or historical debug
+	// replays from retaining retired configs or mutating shared workflow runtimes.
 	replServer := replserver.NewREPLServer(
 		temporalWorker,
 		rt,
@@ -823,7 +826,6 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		pgxStore,
 		uncachedRuntimeBuilder,
 		tenantWorkflowExecutor,
-		replserver.WithTenantRuntimeBuilder(cachedRuntimeBuilder),
 	)
 	docsRuntimeBuilder := newDocsRuntimeBuilder(
 		maestroConfig.EnableDynamicModules,

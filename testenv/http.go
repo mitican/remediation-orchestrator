@@ -158,11 +158,7 @@ func (env *Environment) startHTTPServer() error {
 	}
 
 	// Register REPL server routes for integration tests
-	var replOpts []replserver.REPLRunnerOption
-	if env.tenantRuntimeBuilder != nil {
-		replOpts = append(replOpts, replserver.WithTenantRuntimeBuilder(replserver.TenantRuntimeBuilder(env.tenantRuntimeBuilder)))
-	}
-	replSrv := replserver.NewREPLServer(env.TemporalWorker, env.Runtime, false, env.Store, replserver.RuntimeBuilder(env.runtimeBuilder), env.TenantWorkflowExecutor, replOpts...)
+	replSrv := replserver.NewREPLServer(env.TemporalWorker, env.Runtime, false, env.Store, replserver.RuntimeBuilder(env.runtimeBuilder), env.TenantWorkflowExecutor)
 	replSrv.RegisterRoutes(env.AuthMux)
 
 	// Call the optional setup hook for additional configuration (e.g., UI-specific routes)

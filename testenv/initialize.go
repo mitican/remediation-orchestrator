@@ -292,7 +292,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		return moduleloader.ConstructRuntimeFromTOML(env.logger, snapshot.ConfigTOML, env.TenantWorkflowExecutor, dynamicDefinitionOptions...)
+		return uncachedRuntimeBuilder(snapshot.ConfigTOML)
 	})
 
 	// Set up dynamic module loading for the script server and workflow runtime.
@@ -318,7 +318,6 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 		}
 		runtimeBuilder = uncachedRuntimeBuilder
 		env.runtimeBuilder = runtimeBuilder
-		env.tenantRuntimeBuilder = cachedRuntimeBuilder
 		scriptServerOpts = append(scriptServerOpts, scriptworkflow.WithTenantRuntimeBuilder(cachedRuntimeBuilder))
 	}
 

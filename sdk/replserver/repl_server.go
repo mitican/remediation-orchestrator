@@ -101,8 +101,8 @@ type REPLServer struct {
 
 // NewREPLServer creates a new REPL server.
 // rb is optional; when non-nil, non-default-tenant sessions get a per-tenant runtime.
-func NewREPLServer(worker worker.Worker, rt *scriptrt.Runtime, requireAuth bool, st store.Store, rb RuntimeBuilder, tenantWorkflowExecutor *workflowexec.TenantExecutor, opts ...REPLRunnerOption) *REPLServer {
-	runner := NewREPLRunner(rt, worker, st, rb, opts...)
+func NewREPLServer(worker worker.Worker, rt *scriptrt.Runtime, requireAuth bool, st store.Store, rb RuntimeBuilder, tenantWorkflowExecutor *workflowexec.TenantExecutor) *REPLServer {
+	runner := NewREPLRunner(rt, worker, st, rb)
 
 	// Register the workflow
 	worker.RegisterWorkflow(replWorkflowName, GetREPLWorkflow(runner))
@@ -580,7 +580,7 @@ func (rs *REPLServer) startWorkflow(ctx context.Context, userID, clusterID, data
 		}
 		tenantID = tc.TenantID
 		// Only engage MT module isolation for non-default tenants
-		if (rs.runtimeBuilder != nil || rs.runner.tenantRuntimeBuilder != nil) && tc.TenantID != "" && tc.TenantID != tenant.DefaultTenantID {
+		if rs.runtimeBuilder != nil && tc.TenantID != "" && tc.TenantID != tenant.DefaultTenantID {
 			isMTSession = true
 			if primary := tc.PrimaryTenant(); primary != nil {
 				configTOML = primary.ConfigTOML

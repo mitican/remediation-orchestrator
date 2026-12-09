@@ -298,9 +298,6 @@ func (m *TenantManager) GetDynamicConfig(ctx context.Context, tenantID string) (
 		}
 		return "", err
 	}
-	if snap == nil {
-		return "", nil
-	}
 	return snap.ConfigTOML, nil
 }
 
@@ -350,9 +347,6 @@ func (m *TenantManager) GetDynamicConfigSnapshotByRef(ctx context.Context, tenan
 }
 
 func tenantConfigSnapshot(config *tenantstore.TenantConfig) *tenant.ConfigSnapshot {
-	if config == nil {
-		return nil
-	}
 	return &tenant.ConfigSnapshot{
 		ConfigRef: tenant.ConfigRef{
 			ConfigID:  config.ID,

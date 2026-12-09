@@ -7,7 +7,6 @@ import (
 	"container/list"
 	"crypto/sha256"
 	"log/slog"
-	"slices"
 	"sync"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -50,7 +49,7 @@ func makeRuntimeCacheKey(tenantID, configTOML string) runtimeCacheKey {
 }
 
 func (c *runtimeCache) get(tenantID, configTOML string) (*scriptrt.Runtime, error) {
-	if c.maxEntries <= 0 {
+	if tenantID == "" || c.maxEntries <= 0 {
 		return c.build(configTOML)
 	}
 
@@ -97,24 +96,24 @@ func (c *runtimeCache) get(tenantID, configTOML string) (*scriptrt.Runtime, erro
 //
 // Each cache hit returns the shared wired *scriptrt.Runtime directly so
 // cross-module pointers established during LoadAll remain coherent. Two
-// distinct tenantIDs never share a runtime even when their TOML is identical;
-// within one tenant and config version, runtime-scoped state such as Starlark
-// metrics.define_* declarations persists until LRU eviction or process restart
-// (matching the default tenant's runtime sharing model, while validation
-// sessions remain isolated). External placeholders ({env:}, {file:},
-// {jsonfile:}, {jsonfile_as_file:}) and environment fallbacks are resolved once
-// per cache miss and retained until LRU eviction or process restart, so rolling
-// back to a TOML still resident in the LRU reuses its cached entry. Errors are
-// never cached. Builds run outside the cache mutex and concurrent misses for
-// the same key deduplicate on store.
+// distinct tenantIDs never share a runtime even when their TOML is identical,
+// and an empty tenantID bypasses the cache so missing tenant identity can
+// never share entries across tenants. Within one tenant and config version,
+// runtime-scoped state such as Starlark metrics.define_* declarations persists
+// until LRU eviction or process restart (matching the default tenant's runtime
+// sharing model, while validation sessions remain isolated). External
+// placeholders ({env:}, {file:}, {jsonfile:}, {jsonfile_as_file:}) and
+// environment fallbacks are resolved once per cache miss and retained until
+// LRU eviction or process restart, so rolling back to a TOML still resident in
+// the LRU reuses its cached entry. Errors are never cached. Builds run outside
+// the cache mutex and concurrent misses for the same key deduplicate on store.
 func NewCachedRuntimeBuilder(
 	logger *slog.Logger,
 	tenantWorkflowExecutor *workflowexec.TenantExecutor,
 	opts ...DynamicDefinitionOption,
 ) func(tenantID, configTOML string) (*scriptrt.Runtime, error) {
-	clonedOpts := slices.Clone(opts)
 	cache := newRuntimeCache(defaultRuntimeCacheMaxEntries, func(configTOML string) (*scriptrt.Runtime, error) {
-		return ConstructRuntimeFromTOML(logger, configTOML, tenantWorkflowExecutor, clonedOpts...)
+		return ConstructRuntimeFromTOML(logger, configTOML, tenantWorkflowExecutor, opts...)
 	})
 	return cache.get
 }
