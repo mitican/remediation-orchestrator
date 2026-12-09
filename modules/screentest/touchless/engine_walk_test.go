@@ -301,7 +301,11 @@ func TestNextTickAfterResetFromPhase(t *testing.T) {
 		{Phase: "WLST", Validators: []pipeline.Validator{{ScriptName: "st", WorkflowName: "wlst"}}},
 	}
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		return pipeline.ResetNodesFromPhase(ctx, tx, pipeline.ResetNodesFromPhaseArgs{DomainName: "d", CreatedBy: "operator", ResetAt: resetAt, DatacenterNodeIDs: []string{"d1"}, DatacenterNodeHostnames: map[string]string{"d1": "h1"}}, scope, phases)
+		return pipeline.ResetNodesFromPhase(ctx, tx, pipeline.ResetNodesFromPhaseArgs{
+			CreatedBy: "operator", ResetAt: resetAt,
+			DatacenterNodeIDs: []string{"d1"}, DatacenterNodeHostnames: map[string]string{"d1": "h1"},
+			DomainByHostname: map[string]string{"h1": "d"},
+		}, scope, phases)
 	})
 	if err != nil {
 		t.Fatal(err)

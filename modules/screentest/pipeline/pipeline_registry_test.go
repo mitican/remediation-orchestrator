@@ -522,7 +522,11 @@ func testPhaseResetUsesOriginallyResolvedPipeline(t *testing.T, f *registryFixtu
 	scope := PipelineScope{ScriptName: "reset.star", EntrypointName: "main"}
 	version := f.script(t, scope.ScriptName)
 	f.register(t, tick(t, version, scope, "reset", "first"))
-	args := ResetNodesFromPhaseArgs{PipelineName: "reset", Phase: PhaseMNST, DomainName: "domain", DatacenterNodeIDs: []string{"node"}, CreatedBy: "operator", ResetAt: time.Now()}
+	args := ResetNodesFromPhaseArgs{
+		PipelineName: "reset", Phase: PhaseMNST, CreatedBy: "operator", ResetAt: time.Now(),
+		DatacenterNodeIDs: []string{"node"}, DatacenterNodeHostnames: map[string]string{"node": "host"},
+		DomainByHostname: map[string]string{"host": "domain"},
+	}
 	beforeWrite := &failNthBegin{txBeginner: f.pool, failOn: 1}
 	_, err := ResetPipelineNodesFromPhase(f.ctx, beforeWrite, args, func(_ map[string]any, phase PhaseType) ([]PhaseValidators, error) {
 		return []PhaseValidators{{Phase: phase, Validators: []Validator{{ScriptName: "test.star"}}}}, nil

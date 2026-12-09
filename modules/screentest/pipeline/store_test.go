@@ -5450,14 +5450,16 @@ func testResetNodesFromPhaseAtomic(t *testing.T, pool *pgxpool.Pool) {
 		{Phase: "MRST", Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mrst", PhaseName: "late"}}},
 	}
 	args := ResetNodesFromPhaseArgs{
-		DomainName: "domain", DatacenterNodeIDs: []string{"early", "target", "later", "missing"},
+		DatacenterNodeIDs:       []string{"early", "target", "later", "missing"},
+		DomainByHostname:        map[string]string{"h1": "domain", "h2": "domain", "h3": "domain", "h4": "domain"},
 		DatacenterNodeHostnames: map[string]string{"early": "h1", "target": "h2", "later": "h3", "missing": "h4"},
 		CreatedBy:               "operator", ResetAt: at,
 	}
-	// A missing marker hostname fails after the cutoffs have been inserted.
+	// PostgreSQL rejects a NUL in the marker's domain after the cutoffs have been inserted.
 	bad := args
-	bad.DatacenterNodeHostnames = map[string]string{"early": "h1"}
-	if err := applyTestPhaseReset(ctx, pool, bad, scope, phases); !errors.Is(err, ErrResetValidation) {
+	bad.DomainByHostname = maps.Clone(args.DomainByHostname)
+	bad.DomainByHostname["h4"] = "invalid\x00domain"
+	if err := applyTestPhaseReset(ctx, pool, bad, scope, phases); err == nil || !strings.Contains(err.Error(), "failed to insert reset transitions") {
 		t.Fatalf("invalid reset marker: %v", err)
 	}
 	var partial int
@@ -5512,7 +5514,11 @@ func testResetFromPhasePreservesEarlierPass(t *testing.T, pool *pgxpool.Pool) {
 		{Phase: PhaseMNST, Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mnst"}}},
 		{Phase: PhaseMRST, Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mrst"}}},
 	}
-	args := ResetNodesFromPhaseArgs{CreatedBy: "operator", DomainName: "domain", ResetAt: time.Now().Add(time.Minute), DatacenterNodeIDs: []string{"node"}, DatacenterNodeHostnames: map[string]string{"node": "host"}}
+	args := ResetNodesFromPhaseArgs{
+		CreatedBy: "operator", ResetAt: time.Now().Add(time.Minute),
+		DatacenterNodeIDs: []string{"node"}, DatacenterNodeHostnames: map[string]string{"node": "host"},
+		DomainByHostname: map[string]string{"host": "domain"},
+	}
 	if err := applyTestPhaseReset(ctx, pool, args, scope, phases); err != nil {
 		t.Fatal(err)
 	}

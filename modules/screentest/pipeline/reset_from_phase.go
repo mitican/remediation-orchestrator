@@ -26,7 +26,6 @@ type PhaseValidators struct {
 type ResetNodesFromPhaseArgs struct {
 	PipelineName            string
 	Phase                   PhaseType
-	DomainName              string // Single-domain payloads recorded before cross-domain resets.
 	DomainByHostname        map[string]string
 	DatacenterNodeIDs       []string
 	DatacenterNodeHostnames map[string]string
@@ -62,10 +61,7 @@ func preparePhaseReset(args ResetNodesFromPhaseArgs, scope PipelineScope, phases
 	reset := &preparedPhaseReset{args: args, scope: scope, phases: make([]string, 0, len(phases))}
 	reset.nodesByDomain = make(map[string][]string)
 	for _, id := range args.DatacenterNodeIDs {
-		domain := args.DomainName
-		if args.DomainByHostname != nil {
-			domain = args.DomainByHostname[args.DatacenterNodeHostnames[id]]
-		}
+		domain := args.DomainByHostname[args.DatacenterNodeHostnames[id]]
 		if strings.TrimSpace(domain) == "" {
 			return nil, fmt.Errorf("%w: missing topology domain for node %q", ErrResetValidation, id)
 		}
