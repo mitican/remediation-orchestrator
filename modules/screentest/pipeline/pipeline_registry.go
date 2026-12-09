@@ -233,7 +233,7 @@ type SpecPhase struct {
 const registeredSpecFrom = `
 		FROM screentest_pipelines p
 		CROSS JOIN LATERAL (
-			SELECT s.spec, s.spec_digest
+			SELECT s.spec
 			FROM screentest_pipeline_specs s
 			LEFT JOIN tenant_visible_scripts active
 			  ON active.tenant_uuid = s.tenant_uuid AND active.name = s.script_name AND active.id = s.script_id
@@ -309,38 +309,22 @@ func specPhaseLevel(scope PipelineScope, phases []SpecPhase, phase PhaseType) (S
 // RegisteredSpecByName resolves the scope and its preferred spec in the same
 // snapshot so a concurrent rename cannot redirect the lookup.
 func RegisteredSpecByName(ctx context.Context, db pgConn, name string) (PipelineScope, map[string]any, error) {
-	registration, err := readRegisteredSpecByName(ctx, db, name, true)
-	if err != nil || registration == nil {
-		return PipelineScope{}, nil, err
-	}
-	return registration.scope, registration.spec, nil
-}
-
-type registeredSpecSnapshot struct {
-	scope  PipelineScope
-	digest string
-	spec   map[string]any
-}
-
-// The transaction only needs the identity of the preferred spec. Both reads
-// use the same selection rule, and only the first transfers the spec body.
-func readRegisteredSpecByName(ctx context.Context, db pgConn, name string, includeSpec bool) (*registeredSpecSnapshot, error) {
 	tenant, err := resolveTenantFromContext(ctx)
 	if err != nil {
-		return nil, err
+		return PipelineScope{}, nil, err
 	}
-	var s registeredSpecSnapshot
+	var scope PipelineScope
+	var spec map[string]any
 	err = db.QueryRow(ctx, `
-		SELECT p.script_name, p.entrypoint_name, preferred.spec_digest,
-		       CASE WHEN @include_spec THEN preferred.spec END`+registeredSpecFrom+`
+		SELECT p.script_name, p.entrypoint_name, preferred.spec`+registeredSpecFrom+`
 		WHERE p.tenant_uuid = @tenant_uuid AND p.name = @name`,
-		pgx.NamedArgs{"tenant_uuid": tenant, "name": name, "include_spec": includeSpec},
-	).Scan(&s.scope.ScriptName, &s.scope.EntrypointName, &s.digest, &s.spec)
+		pgx.NamedArgs{"tenant_uuid": tenant, "name": name},
+	).Scan(&scope.ScriptName, &scope.EntrypointName, &spec)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return PipelineScope{}, nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read registered spec for pipeline %q: %w", name, err)
+		return PipelineScope{}, nil, fmt.Errorf("read registered spec for pipeline %q: %w", name, err)
 	}
-	return &s, nil
+	return scope, spec, nil
 }

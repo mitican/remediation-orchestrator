@@ -134,18 +134,18 @@ func (reset *preparedPhaseReset) apply(ctx context.Context, tx pgx.Tx) error {
 // ResetRegisteredDomainFromPhase prepares cutoffs from the registered spec before opening the write transaction.
 // The caller supplies the phase parser because the touchless spec package depends on pipeline.
 func ResetRegisteredDomainFromPhase(ctx context.Context, db txBeginner, args ResetDomainFromPhaseArgs, resolvePhasesToReset func(map[string]any, PhaseType) ([]PhaseValidators, error)) ([]string, error) {
-	registration, err := readRegisteredSpecByName(ctx, db, args.PipelineName, true)
+	scope, spec, err := RegisteredSpecByName(ctx, db, args.PipelineName)
 	if err != nil {
 		return nil, err
 	}
-	if registration == nil || registration.spec == nil {
+	if spec == nil {
 		return nil, fmt.Errorf("%w: no registered spec for pipeline %q", ErrResetValidation, args.PipelineName)
 	}
-	phases, err := resolvePhasesToReset(registration.spec, args.Phase)
+	phases, err := resolvePhasesToReset(spec, args.Phase)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrResetValidation, err)
 	}
-	reset, err := preparePhaseReset(args, registration.scope, phases)
+	reset, err := preparePhaseReset(args, scope, phases)
 	if err != nil {
 		return nil, err
 	}
@@ -154,13 +154,6 @@ func ResetRegisteredDomainFromPhase(ctx context.Context, db txBeginner, args Res
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	current, err := readRegisteredSpecByName(ctx, tx, args.PipelineName, false)
-	if err != nil {
-		return nil, err
-	}
-	if current == nil || current.scope != registration.scope || current.digest != registration.digest {
-		return nil, fmt.Errorf("pipeline %q registration changed while preparing phase reset", args.PipelineName)
-	}
 	if err = reset.apply(ctx, tx); err != nil {
 		return nil, err
 	}

@@ -563,7 +563,8 @@ node registry. If your Kubernetes deployment uses a label for the hostname, pass
 value. The Slurm-style range `fabric002-R[01-02]-T[01-04]` selects four hosts in
 each of two racks on either platform.
 
-The reset uses the active script version's newest spec.
+Each reset attempt resolves the pipeline name once and applies to the pipeline
+that owned the name at lookup. It uses the active script version's newest spec.
 Until that version registers one, it uses the pipeline's most recently recorded spec.
 By default all selected hosts must belong to one topology domain. Pass
 `allow_cross_domain=True` to reset the listed hosts across domains in one transaction.

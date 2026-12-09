@@ -127,7 +127,7 @@ func TestPipelineRegistry(t *testing.T) {
 		"spec phases read the active script's spec":          testSpecPhasesReadsTheActiveScriptsSpec,
 		"spec phases of an unregistered scope are nil":       testRegisteredSpecPhasesOfAnUnregisteredScopeAreNil,
 		"looks up the registered spec by name":               testRegisteredSpecByName,
-		"phase reset retries changed registration":           testPhaseResetRetriesChangedRegistration,
+		"phase reset uses the originally resolved pipeline":  testPhaseResetUsesOriginallyResolvedPipeline,
 		"failed registry read is not a validation error":     testFailedRegistryReadIsNotAValidationError,
 		"threshold override phases come from the spec":       testThresholdOverridePhasesComeFromTheSpec,
 		"threshold override dangles against the active spec": testThresholdOverrideDanglesAgainstTheActiveSpec,
@@ -517,10 +517,11 @@ func testRegisteredSpecByName(t *testing.T, f *registryFixture) {
 	}
 }
 
-func testPhaseResetRetriesChangedRegistration(t *testing.T, f *registryFixture) {
+func testPhaseResetUsesOriginallyResolvedPipeline(t *testing.T, f *registryFixture) {
 	f.activeTenant(t)
 	scope := PipelineScope{ScriptName: "reset.star", EntrypointName: "main"}
-	f.register(t, tick(t, f.script(t, scope.ScriptName), scope, "reset", "first"))
+	version := f.script(t, scope.ScriptName)
+	f.register(t, tick(t, version, scope, "reset", "first"))
 	args := ResetDomainFromPhaseArgs{PipelineName: "reset", Phase: PhaseMNST, DomainName: "domain", DatacenterNodeIDs: []string{"node"}, CreatedBy: "operator", ResetAt: time.Now()}
 	beforeWrite := &failNthBegin{txBeginner: f.pool, failOn: 1}
 	_, err := ResetRegisteredDomainFromPhase(f.ctx, beforeWrite, args, func(_ map[string]any, phase PhaseType) ([]PhaseValidators, error) {
@@ -530,25 +531,23 @@ func testPhaseResetRetriesChangedRegistration(t *testing.T, f *registryFixture) 
 		t.Fatalf("invalid validator: got %v and %d transactions, want validation before Begin", err, beforeWrite.calls)
 	}
 	resolve := func(spec map[string]any, phase PhaseType) ([]PhaseValidators, error) {
-		knob := spec["knob"].(string)
-		if knob == "first" {
-			f.register(t, tick(t, f.script(t, scope.ScriptName), scope, "reset", "second"))
-		}
-		return []PhaseValidators{{Phase: phase, Validators: []Validator{{ScriptName: "test.star", WorkflowName: knob}}}}, nil
-	}
-	_, err = ResetRegisteredDomainFromPhase(f.ctx, f.pool, args, resolve)
-	if err == nil || errors.Is(err, ErrResetValidation) || !strings.Contains(err.Error(), "changed") {
-		t.Fatalf("spec changed during preparation: got %v, want a retryable conflict", err)
+		f.register(t, tick(t, version, scope, "renamed", "first"))
+		other := PipelineScope{ScriptName: "other.star", EntrypointName: "other"}
+		f.register(t, tick(t, f.script(t, other.ScriptName), other, "reset", "second"))
+		return []PhaseValidators{{Phase: phase, Validators: []Validator{{ScriptName: "test.star", WorkflowName: spec["knob"].(string)}}}}, nil
 	}
 	if _, err = ResetRegisteredDomainFromPhase(f.ctx, f.pool, args, resolve); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := f.pool.Query(f.ctx, `SELECT test_workflow_name FROM screentest_pipeline_resets WHERE tenant_uuid = @tenant`, pgx.NamedArgs{"tenant": f.tenant})
+	rows, err := f.pool.Query(f.ctx, `
+		SELECT script_name, entrypoint_name, test_workflow_name FROM screentest_pipeline_resets
+		WHERE tenant_uuid = @tenant`, pgx.NamedArgs{"tenant": f.tenant})
 	if err != nil {
 		t.Fatal(err)
 	}
-	workflows, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil || !slices.Equal(workflows, []string{"screen_test_second"}) {
-		t.Fatalf("committed validators = %v, %v; want only the retried spec", workflows, err)
+	type cutoff struct{ Script, Entrypoint, Workflow string }
+	got, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[cutoff])
+	if err != nil || got != (cutoff{scope.ScriptName, scope.EntrypointName, "screen_test_first"}) {
+		t.Fatalf("cutoff = %+v, %v; want the originally resolved pipeline and validator", got, err)
 	}
 }
