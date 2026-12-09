@@ -83,7 +83,7 @@ func preparePhaseReset(args ResetDomainFromPhaseArgs, scope PipelineScope, phase
 			reset.cutoffs = append(reset.cutoffs, insertScreentestResetsArgs{
 				Scope: scope, DatacenterNodeIDs: args.DatacenterNodeIDs, ResetAt: args.ResetAt,
 				TestScriptName: validator.ScriptName, TestWorkflowName: testnames.NormalizeTestWorkflowName(validator.WorkflowName),
-				SuiteName: validator.SuiteName, ResetPhase: part.Phase,
+				SuiteName: validator.PhaseName, ResetPhase: part.Phase,
 			})
 		}
 	}

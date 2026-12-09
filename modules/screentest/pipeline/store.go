@@ -108,21 +108,21 @@ var ErrResetValidation = errors.New("reset validation failed")
 
 // Validator names one screen test a reset clears. WorkflowName may be given with or without
 // the screen test entrypoint prefix; the reset normalizes it before matching history or
-// writing the cutoff. SuiteName, when set, is the recorded phase name whose runs the reset
+// writing the cutoff. PhaseName, when set, is the recorded phase name whose runs the reset
 // clears; it is matched exactly against the history phase_name, which for a touchless dispatch
 // run is its pipeline phase's name. The cutoff then applies to that phase alone, since several
 // phases can share one validator
 type Validator struct {
 	ScriptName   string
 	WorkflowName string
-	SuiteName    string
+	PhaseName    string `json:"SuiteName"` // Preserve the field name in Temporal activity payloads.
 }
 
 func (t Validator) label() string {
-	if t.SuiteName == "" {
+	if t.PhaseName == "" {
 		return t.ScriptName + "/" + t.WorkflowName
 	}
-	return t.ScriptName + "/" + t.WorkflowName + " in suite " + t.SuiteName
+	return t.ScriptName + "/" + t.WorkflowName + " in suite " + t.PhaseName
 }
 
 // ResetPipelineTestsArgs holds the inputs for a test-level reset. ResetAt is pinned from
@@ -185,7 +185,7 @@ func ResetPipelineTests(ctx context.Context, db txBeginner, createdBy string, ar
 		normalized := Validator{
 			ScriptName:   test.ScriptName,
 			WorkflowName: testnames.NormalizeTestWorkflowName(test.WorkflowName),
-			SuiteName:    strings.TrimSpace(test.SuiteName),
+			PhaseName:    strings.TrimSpace(test.PhaseName),
 		}
 		hasHistory, historyErr := testTargetHasHistory(ctx, db, tenantUUID, args.DatacenterNodeIDs, normalized)
 		if historyErr != nil {
@@ -228,7 +228,7 @@ func ResetPipelineTests(ctx context.Context, db txBeginner, createdBy string, ar
 			CreatedBy:         createdBy,
 			TestScriptName:    test.ScriptName,
 			TestWorkflowName:  test.WorkflowName,
-			SuiteName:         test.SuiteName,
+			SuiteName:         test.PhaseName,
 		}); err != nil {
 			return nil, fmt.Errorf("reset pipeline test: %w", err)
 		}
@@ -283,7 +283,7 @@ func testTargetHasHistory(ctx context.Context, db pgConn, tenantUUID uuid.UUID, 
 			"datacenter_node_ids": datacenterNodeIDs,
 			"test_script_name":    test.ScriptName,
 			"test_workflow_name":  test.WorkflowName,
-			"suite_name":          test.SuiteName,
+			"suite_name":          test.PhaseName,
 		}).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("failed to check screentest history for test target: %w", err)

@@ -360,7 +360,7 @@ func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
 		{
 			"dispatch suite", pipeline.PhaseMNST,
 			suite{SuiteName: "burn", ScriptName: "dispatch", WorkflowName: "validator", Invocations: []specInvocation{{}}},
-			pipeline.Validator{ScriptName: "dispatch", WorkflowName: "validator", SuiteName: "MNST"},
+			pipeline.Validator{ScriptName: "dispatch", WorkflowName: "validator", PhaseName: "MNST"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -485,7 +485,7 @@ func TestRecordedPhaseNameWritersMatchReaders(t *testing.T) {
 			if err := env.GetWorkflowError(); err != nil || resetErr != nil {
 				t.Fatalf("reset: %v / %v", err, resetErr)
 			}
-			if len(resets.storeResetCalls) != 1 || len(resets.storeResetCalls[0].Tests) != 1 || resets.storeResetCalls[0].Tests[0].SuiteName != tc.want {
+			if len(resets.storeResetCalls) != 1 || len(resets.storeResetCalls[0].Tests) != 1 || resets.storeResetCalls[0].Tests[0].PhaseName != tc.want {
 				t.Errorf("resets = %+v, want key %q", resets.storeResetCalls, tc.want)
 			}
 		})

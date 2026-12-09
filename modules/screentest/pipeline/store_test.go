@@ -4734,7 +4734,7 @@ func TestResetPipelineTests_ScopesTheCutoffToTheSuite(t *testing.T) {
 	reset := func(suite string) error {
 		_, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
 			Scope: scope, Phase: PhaseMRST,
-			Tests:                   []Validator{{ScriptName: "dispatch_validator.star", WorkflowName: "dispatch", SuiteName: suite}},
+			Tests:                   []Validator{{ScriptName: "dispatch_validator.star", WorkflowName: "dispatch", PhaseName: suite}},
 			DomainName:              "topo72001",
 			DatacenterNodeIDs:       []string{nodeID},
 			DatacenterNodeHostnames: map[string]string{nodeID: "test-node-01"},
@@ -5447,7 +5447,7 @@ func testResetDomainFromPhaseAtomic(t *testing.T, pool *pgxpool.Pool) {
 	}
 	phases := []PhaseValidators{
 		{Phase: "MNST", Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mnst"}}},
-		{Phase: "MRST", Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mrst", SuiteName: "late"}}},
+		{Phase: "MRST", Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mrst", PhaseName: "late"}}},
 	}
 	args := ResetDomainFromPhaseArgs{
 		DomainName: "domain", DatacenterNodeIDs: []string{"early", "target", "later", "missing"},

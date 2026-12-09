@@ -211,7 +211,7 @@ func TestPipelineResetDomainTestBindingScopesTheResetToTheSuite(t *testing.T) {
 	if run.err != nil {
 		t.Fatalf("workflow failed: %v", run.err)
 	}
-	if len(run.testsReset) != 1 || len(run.testsReset[0].Tests) != 1 || run.testsReset[0].Tests[0].SuiteName != "gpu_burn" {
+	if len(run.testsReset) != 1 || len(run.testsReset[0].Tests) != 1 || run.testsReset[0].Tests[0].PhaseName != "gpu_burn" {
 		t.Errorf("reset = %+v, want one test scoped to suite gpu_burn", run.testsReset)
 	}
 }
@@ -344,7 +344,7 @@ func TestResetFromPhaseSharedValidator(t *testing.T) {
 		suites[name] = map[string]any{"script_name": "test.star", "workflow_name": wf, "invocations": []any{map[string]any{"test_entry_point": map[string]any{"reference": "diag:smoke", "test_type": "SNST"}}}}
 	}
 	got, err := resetPhasesFromSpec(raw, "MNST")
-	if err != nil || len(got) != 1 || len(got[0].Validators) != 1 || got[0].Validators[0] != (pipeline.Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", SuiteName: "MNST"}) {
+	if err != nil || len(got) != 1 || len(got[0].Validators) != 1 || got[0].Validators[0] != (pipeline.Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", PhaseName: "MNST"}) {
 		t.Fatalf("shared dispatch cutoff: %+v, %v", got, err)
 	}
 	if _, err := resetPhasesFromSpec(raw, "MISSING"); err == nil {

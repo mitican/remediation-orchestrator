@@ -2647,7 +2647,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				resetRes, err := m.resetPipelineTestsFn(ctx, pipeline.ResetPipelineTestsArgs{
 					Scope:                   scope,
 					Phase:                   pipeline.PhaseType(phase),
-					Tests:                   []pipeline.Validator{{ScriptName: testScriptName, WorkflowName: testWorkflowName, SuiteName: suiteName}},
+					Tests:                   []pipeline.Validator{{ScriptName: testScriptName, WorkflowName: testWorkflowName, PhaseName: suiteName}},
 					DomainName:              domainRes.DomainName,
 					RackName:                rackName,
 					DatacenterNodeIDs:       datacenterNodeIDs,

@@ -19,10 +19,10 @@ var ErrPipelineSpecShape = errors.New("pipeline spec shape changed")
 
 // SuiteWorkflow identifies a suite's workflow and the phase name stored on its evidence.
 type SuiteWorkflow struct {
-	Name              string
-	ScriptName        string
-	WorkflowName      string
-	EvidencePhaseName string
+	Name               string
+	ScriptName         string
+	WorkflowName       string
+	ValidatorPhaseName string
 }
 
 // PhaseSuites lists the workflows a phase runs in suite declaration order.
@@ -38,14 +38,14 @@ func (p PhaseSuites) PhaseValidators() PhaseValidators {
 		part.Validators = append(part.Validators, Validator{
 			ScriptName:   suite.ScriptName,
 			WorkflowName: testnames.NormalizeTestWorkflowName(suite.WorkflowName),
-			SuiteName:    suite.EvidencePhaseName,
+			PhaseName:    suite.ValidatorPhaseName,
 		})
 	}
 	return part
 }
 
-// EvidencePhaseName is empty for plain workflows. Dispatch workflows scope their evidence to the pipeline phase.
-func EvidencePhaseName(phase PhaseType, dispatch bool) string {
+// ValidatorPhaseName is empty for plain workflows. Dispatch workflows scope their evidence to the pipeline phase.
+func ValidatorPhaseName(phase PhaseType, dispatch bool) string {
 	if dispatch {
 		return string(phase)
 	}
@@ -102,10 +102,10 @@ func DecodeSpecShape(encoded []byte) (map[PhaseType]PhaseShape, error) {
 				return nil, fmt.Errorf("phase %s references unknown suite %q", phase.Name, name)
 			}
 			shape.Suites = append(shape.Suites, SuiteWorkflow{
-				Name:              string(key),
-				ScriptName:        strings.TrimSpace(suite.ScriptName),
-				WorkflowName:      strings.TrimSpace(suite.WorkflowName),
-				EvidencePhaseName: EvidencePhaseName(id, len(suite.Invocations) != 0),
+				Name:               string(key),
+				ScriptName:         strings.TrimSpace(suite.ScriptName),
+				WorkflowName:       strings.TrimSpace(suite.WorkflowName),
+				ValidatorPhaseName: ValidatorPhaseName(id, len(suite.Invocations) != 0),
 			})
 		}
 		phases[id] = shape

@@ -38,7 +38,7 @@ type suite struct {
 // phase and dispatch suites sharing a validator read apart; a plain run
 // records none, so legacy reads stay unscoped
 func recordedPhaseName(phase pipeline.PhaseType, s suite) string {
-	return pipeline.EvidencePhaseName(phase, len(s.Invocations) != 0)
+	return pipeline.ValidatorPhaseName(phase, len(s.Invocations) != 0)
 }
 
 // specInvocation is the part of a 3.0.0 dispatch invocation a spec can
