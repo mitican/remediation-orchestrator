@@ -49,7 +49,7 @@ func makeRuntimeCacheKey(tenantID, configTOML string) runtimeCacheKey {
 }
 
 func (c *runtimeCache) get(tenantID, configTOML string) (*scriptrt.Runtime, error) {
-	if tenantID == "" || c.maxEntries <= 0 {
+	if tenantID == "" {
 		return c.build(configTOML)
 	}
 
