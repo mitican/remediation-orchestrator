@@ -47,12 +47,7 @@ func resetPhasesFromSpec(raw map[string]any, target pipeline.PhaseType) ([]pipel
 	}
 	phases := make([]pipeline.PhaseValidators, len(chain)-start)
 	for i, phase := range chain[start:] {
-		part := &phases[i]
-		part.Phase = phase.Phase
-		for _, suite := range phase.Suites {
-			workflow := createEntrypointName(suite.WorkflowName)
-			part.Validators = append(part.Validators, pipeline.Validator{ScriptName: suite.ScriptName, WorkflowName: workflow, SuiteName: suite.EvidencePhaseName})
-		}
+		phases[i] = phase.PhaseValidators()
 	}
 	return phases, nil
 }

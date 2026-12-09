@@ -55,18 +55,10 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 }
 
 // PhaseSuites lists the workflows a phase runs in suite declaration order.
-type PhaseSuites struct {
-	Phase  pipeline.PhaseType
-	Suites []SuiteWorkflow
-}
+type PhaseSuites = pipeline.PhaseSuites
 
 // SuiteWorkflow identifies the workflow and the suite scope used to read its evidence.
-type SuiteWorkflow struct {
-	Name              string
-	ScriptName        string
-	WorkflowName      string
-	EvidencePhaseName string
-}
+type SuiteWorkflow = pipeline.SuiteWorkflow
 
 // PipelinePhaseChain follows the passing edges from entry to terminal without
 // requiring the platform bindings used to execute the pipeline.
@@ -79,16 +71,16 @@ func PipelinePhaseChain(raw map[string]any) ([]PhaseSuites, error) {
 	if err != nil {
 		return nil, err
 	}
+	shape, err := pipeline.DecodeSpecShape(spec.encoded)
+	if err != nil {
+		return nil, err
+	}
 	phases := make([]PhaseSuites, 0, len(spec.Phases))
 	for phase, err := range spec.passChainFrom(entry.Name) {
 		if err != nil {
 			return nil, err
 		}
-		part := PhaseSuites{Phase: phase.Name}
-		for _, suite := range phase.Suites {
-			part.Suites = append(part.Suites, SuiteWorkflow{Name: suite.SuiteName, ScriptName: suite.ScriptName, WorkflowName: suite.WorkflowName, EvidencePhaseName: recordedPhaseName(phase.Name, suite)})
-		}
-		phases = append(phases, part)
+		phases = append(phases, shape[phase.Name].PhaseSuites)
 	}
 	return phases, nil
 }

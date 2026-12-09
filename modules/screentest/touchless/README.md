@@ -365,11 +365,10 @@ notices, threshold overrides, launch tags, run participation, and the nodes
 the routing record last sent to breakfix.
 
 All schedules and script versions of a pipeline must agree on the phase chain
-and each phase's set of validators, including the suite name when it scopes
-dispatch results. This lets a phase reset cover the same tests whichever
-schedule registered the spec. Settings such as `min_nodes` can vary. To change
-the chain or its validators, use a different script name or workflow entrypoint
-and give the new pipeline a fresh name.
+and each phase's set of validators. Dispatch evidence is scoped to the phase
+name, so renaming a suite key preserves compatibility. Settings such as
+`min_nodes` can vary. To change the chain or its validators, use a different
+script name or workflow entrypoint and give the new pipeline a fresh name.
 
 The registered spec is the store's word on a pipeline's phases: the spec the
 tenant's active script ticks with, or the newest recorded spec until that
