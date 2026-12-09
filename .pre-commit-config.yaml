@@ -37,7 +37,7 @@ repos:
         entry: bazelisk run //tools/moduleaudit
         language: system
         pass_filenames: false
-        files: \.go$
+        always_run: true
       - id: moduleforms
         name: moduleforms (update module config forms)
         entry: bazelisk run //tools/moduleforms
