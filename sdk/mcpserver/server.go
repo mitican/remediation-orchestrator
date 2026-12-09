@@ -44,6 +44,7 @@ type ServerOption func(*serverOptions)
 type serverOptions struct {
 	recidivismChecker  RecidivismChecker
 	nodeHistoryAdapter nodeHistoryAdapter
+	workflowAnalyzer   workflowAnalyzer
 }
 
 // WithRecidivismChecker sets the checker for recidivist_check and recidivist_check_batch.
@@ -59,6 +60,12 @@ func WithRecidivismChecker(c RecidivismChecker) ServerOption {
 func WithNodeHistoryAdapter(a nodeHistoryAdapter) ServerOption {
 	return func(o *serverOptions) {
 		o.nodeHistoryAdapter = a
+	}
+}
+
+func WithWorkflowAnalyzer(a workflowAnalyzer) ServerOption {
+	return func(o *serverOptions) {
+		o.workflowAnalyzer = a
 	}
 }
 
@@ -106,8 +113,12 @@ func NewModuleRegistryFromMap(mods map[string]scriptrt.Module) ModuleRegistry {
 
 // NewMcpServer creates an MCP server with the Streamable HTTP handler and registered tools.
 // When reg is non-nil, the recidivism and history modules are looked up and wired as backends if present.
-func NewMcpServer(reg ModuleRegistry) *McpServer {
+// opts set the backends that do not come from modules.
+func NewMcpServer(reg ModuleRegistry, opts ...ServerOption) *McpServer {
 	var o serverOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	if reg != nil {
 		var recidivismMod *recidivism.Module
 		if mod, ok := reg.GetModule(moduleNameRecidivism); ok {
@@ -158,6 +169,9 @@ func newStreamableHTTPHandler(o serverOptions) http.Handler {
 	if o.nodeHistoryAdapter != nil {
 		mcp.AddTool(server, nodeHistoryTool, handleNodeHistory(o.nodeHistoryAdapter))
 		mcp.AddTool(server, nodeHistoryBatchTool, handleNodeHistoryBatch(o.nodeHistoryAdapter))
+	}
+	if o.workflowAnalyzer != nil {
+		mcp.AddTool(server, workflowTimelineTool, handleWorkflowTimeline(o.workflowAnalyzer))
 	}
 
 	return newSessionGuard(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {

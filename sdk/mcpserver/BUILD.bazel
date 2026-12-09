@@ -15,6 +15,7 @@ go_library(
         "recidivist_check_tool.go",
         "server.go",
         "session_guard.go",
+        "workflow_timeline_tool.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/mcpserver",
     visibility = ["//visibility:public"],
@@ -25,6 +26,7 @@ go_library(
         "//sdk/auth/rbac",
         "//sdk/auth/token",
         "//sdk/scriptrt",
+        "//sdk/scriptworkflow",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
     ],
 )
@@ -41,6 +43,7 @@ go_test(
         "registry_map_test.go",
         "server_test.go",
         "session_guard_test.go",
+        "workflow_timeline_tool_test.go",
     ],
     embed = [":mcpserver"],
     deps = [
@@ -50,6 +53,7 @@ go_test(
         "//sdk/auth/token",
         "//sdk/router",
         "//sdk/scriptrt",
+        "//sdk/scriptworkflow",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
     ],
 )
