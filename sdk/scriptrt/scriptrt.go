@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -172,6 +173,54 @@ func (rt *Runtime) ModuleLoaded(moduleName string) bool {
 	defer rt.moduleMu.RUnlock()
 	_, ok := rt.namedModules[moduleName]
 	return ok
+}
+
+// Clone returns a lightweight copy of a finalized Runtime that shares immutable
+// modules, Starlark type lookup tables, and the compiled program cache while
+// cloning any module implementing RuntimeClonableModule (such as metrics).
+// Callers must finish LoadModules on the template Runtime before calling Clone.
+func (rt *Runtime) Clone() *Runtime {
+	rt.moduleMu.RLock()
+	named := make(map[string]Module, len(rt.namedModules))
+	for name, mod := range rt.namedModules {
+		if clonable, ok := mod.(RuntimeClonableModule); ok {
+			named[name] = clonable.CloneForRuntime()
+		} else {
+			named[name] = mod
+		}
+	}
+	builtins := slices.Clip(rt.builtinModules)
+	clonedBuiltins := false
+	for i, mod := range rt.builtinModules {
+		if clonable, ok := mod.(RuntimeClonableModule); ok {
+			if !clonedBuiltins {
+				builtins = slices.Clone(rt.builtinModules)
+				clonedBuiltins = true
+			}
+			builtins[i] = clonable.CloneForRuntime()
+		}
+	}
+	rt.moduleMu.RUnlock()
+
+	// Pre-populate the immutable starTypesByName map on the template so every
+	// clone starts with a ready read-only lookup table.
+	byName := rt.starTypeCache()
+
+	rt.mu.RLock()
+	starTypes := maps.Clone(rt.starTypes)
+	rt.mu.RUnlock()
+	if starTypes == nil {
+		starTypes = make(map[string]*customStarType)
+	}
+
+	return &Runtime{
+		logger:          rt.logger,
+		namedModules:    named,
+		builtinModules:  builtins,
+		starTypes:       starTypes,
+		starTypesByName: byName,
+		programCache:    rt.programCache,
+	}
 }
 
 func (rt *Runtime) registerStarTypes() {

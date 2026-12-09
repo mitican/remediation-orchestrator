@@ -10,9 +10,10 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
-// RuntimeBuilder constructs a per-tenant *scriptrt.Runtime from a TOML config
+// RuntimeBuilder returns a per-tenant *scriptrt.Runtime for a TOML config
 // string. Called from within the REPL workflow when a non-default tenant
-// session starts.
+// session starts. Implementations may reuse cached immutable module instances
+// across calls while isolating per-call mutable module state (such as metrics).
 type RuntimeBuilder func(configTOML string) (*scriptrt.Runtime, error)
 
 // REPLRunner holds dependencies needed to run REPL workflows.

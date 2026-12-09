@@ -4,20 +4,45 @@
 package moduleloader
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/neilotoole/slogt"
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
+
+func countingModuleSpec(name string, loads *atomic.Int64) ModuleSpecConstructor {
+	return func(_ *ParsedTOMLConfig, _ ModuleInfra) modules.ModuleSpec {
+		return modules.ModuleSpec{
+			Name: name,
+			Load: func(_ *modules.Loader) (modules.ModuleFeatures, error) {
+				loads.Add(1)
+				return modules.ModuleFeatures{
+					Name: name,
+					Module: scriptrt.ModuleFunc("counting test module", func(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
+						return scriptrt.StarDict{}
+					}),
+				}, nil
+			},
+		}
+	}
+}
 
 func TestRuntimeCacheHitAndDistinctConfigs(t *testing.T) {
 	t.Parallel()
@@ -59,8 +84,9 @@ func TestRuntimeCacheHitAndDistinctConfigs(t *testing.T) {
 		}
 	})
 
-	t.Run("NewCachedRuntimeBuilder reuses runtime for identical TOML", func(t *testing.T) {
-		builder := NewCachedRuntimeBuilder(logger, executor)
+	t.Run("NewCachedRuntimeBuilder builds template once per TOML and returns isolated clones", func(t *testing.T) {
+		var loads atomic.Int64
+		builder := NewCachedRuntimeBuilder(logger, executor, WithAdditionalModuleSpec(countingModuleSpec("cache_probe", &loads)))
 
 		rtA1, err := builder(`datacenter = "dc-alpha"`)
 		if err != nil {
@@ -70,16 +96,46 @@ func TestRuntimeCacheHitAndDistinctConfigs(t *testing.T) {
 		if err != nil {
 			t.Fatalf("second build dc-alpha: %v", err)
 		}
-		if rtA1 != rtA2 {
-			t.Fatalf("identical configTOML returned distinct runtimes %p and %p", rtA1, rtA2)
+		if rtA1 == rtA2 {
+			t.Fatalf("expected distinct cloned runtimes per call, got identical %p", rtA1)
+		}
+		if got := loads.Load(); got != 1 {
+			t.Fatalf("module loads after identical TOML hit = %d, want 1", got)
 		}
 
 		rtB, err := builder(`datacenter = "dc-beta"`)
 		if err != nil {
 			t.Fatalf("build dc-beta: %v", err)
 		}
-		if rtB == rtA1 {
+		if rtB == rtA1 || rtB == rtA2 {
 			t.Fatalf("distinct configTOML returned same runtime %p", rtB)
+		}
+		if got := loads.Load(); got != 2 {
+			t.Fatalf("module loads after distinct TOML = %d, want 2", got)
+		}
+	})
+
+	t.Run("NewCachedRuntimeBuilderWithMaxEntries enforces custom capacity", func(t *testing.T) {
+		var loads atomic.Int64
+		builder := NewCachedRuntimeBuilderWithMaxEntries(logger, executor, 1, WithAdditionalModuleSpec(countingModuleSpec("cap_probe", &loads)))
+
+		if _, err := builder(`datacenter = "dc-one"`); err != nil {
+			t.Fatalf("build dc-one: %v", err)
+		}
+		if _, err := builder(`datacenter = "dc-one"`); err != nil {
+			t.Fatalf("hit dc-one: %v", err)
+		}
+		if got := loads.Load(); got != 1 {
+			t.Fatalf("loads after hit = %d, want 1", got)
+		}
+		if _, err := builder(`datacenter = "dc-two"`); err != nil {
+			t.Fatalf("build dc-two: %v", err)
+		}
+		if _, err := builder(`datacenter = "dc-one"`); err != nil {
+			t.Fatalf("rebuild evicted dc-one: %v", err)
+		}
+		if got := loads.Load(); got != 3 {
+			t.Fatalf("loads after capacity-1 eviction = %d, want 3", got)
 		}
 	})
 }
@@ -210,24 +266,25 @@ func TestRuntimeCacheLRUEvictionAndErrorsNotCached(t *testing.T) {
 func TestRuntimeCacheConcurrentMissDedup(t *testing.T) {
 	t.Parallel()
 
+	const waiters = 8
 	logger := slogt.New(t)
-	started := make(chan struct{})
+	allEntered := make(chan struct{})
 	release := make(chan struct{})
-	var slowStarted atomic.Bool
+	var slowEntered atomic.Int64
 
 	cache := newRuntimeCache(16, func(cfg string) (*scriptrt.Runtime, error) {
 		if cfg == "slow-cfg" {
-			if slowStarted.CompareAndSwap(false, true) {
-				close(started)
+			if slowEntered.Add(1) == waiters {
+				close(allEntered)
 			}
 			<-release
 		}
 		return scriptrt.NewRuntime(logger), nil
 	})
 
-	// Launch one slow build and verify another config builds without blocking on
-	// the cache mutex (lock-free build outside mu).
-	const waiters = 8
+	// Launch concurrent slow builds for the same key so every waiter enters
+	// build before release, deterministically exercising store-time winner
+	// deduplication while verifying another config builds without blocking on mu.
 	results := make([]*scriptrt.Runtime, waiters)
 	errs := make([]error, waiters)
 	var wg sync.WaitGroup
@@ -239,20 +296,42 @@ func TestRuntimeCacheConcurrentMissDedup(t *testing.T) {
 		}(i)
 	}
 
-	<-started
+	<-allEntered
 
-	fastRT, fastErr := cache.get("fast-cfg")
-	if fastErr != nil {
-		close(release)
-		t.Fatalf("fast-cfg blocked or errored while slow-cfg building: %v", fastErr)
+	type fastResult struct {
+		rt  *scriptrt.Runtime
+		err error
 	}
-	if fastRT == nil {
+	fastCh := make(chan fastResult, 1)
+	go func() {
+		rt, err := cache.get("fast-cfg")
+		fastCh <- fastResult{rt: rt, err: err}
+	}()
+
+	select {
+	case res := <-fastCh:
+		if res.err != nil {
+			close(release)
+			wg.Wait()
+			t.Fatalf("fast-cfg errored while slow-cfg building: %v", res.err)
+		}
+		if res.rt == nil {
+			close(release)
+			wg.Wait()
+			t.Fatal("fast-cfg returned nil runtime")
+		}
+	case <-time.After(2 * time.Second):
 		close(release)
-		t.Fatal("fast-cfg returned nil runtime")
+		wg.Wait()
+		t.Fatal("fast-cfg blocked on cache mutex while slow-cfg was building")
 	}
 
 	close(release)
 	wg.Wait()
+
+	if got := slowEntered.Load(); got != waiters {
+		t.Fatalf("concurrent slow builds entered = %d, want %d", got, waiters)
+	}
 
 	for i := range waiters {
 		if errs[i] != nil {
@@ -275,26 +354,39 @@ func TestRuntimeCacheConcurrentMissDedup(t *testing.T) {
 	}
 }
 
+func collectMetrics(t *testing.T, reader *sdkmetric.ManualReader) map[string]metricdata.Metrics {
+	t.Helper()
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("reader.Collect: %v", err)
+	}
+	out := make(map[string]metricdata.Metrics)
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			out[m.Name] = m
+		}
+	}
+	return out
+}
+
+// Not parallel: overrides the process-global OTel MeterProvider to assert real
+// metric export through a ManualReader.
 func TestCachedRuntimeBuilderConcurrentSessions(t *testing.T) {
-	t.Parallel()
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	prevMP := otel.GetMeterProvider()
+	otel.SetMeterProvider(mp)
+	t.Cleanup(func() {
+		otel.SetMeterProvider(prevMP)
+		_ = mp.Shutdown(context.Background())
+	})
 
 	logger := slogt.New(t)
 	executor := workflowexec.NewTenantExecutor(workflowexec.ModeMulti)
 	builder := NewCachedRuntimeBuilder(logger, executor)
 
 	const configTOML = `datacenter = "shared-dc"`
-	rt1, err := builder(configTOML)
-	if err != nil {
-		t.Fatalf("first builder call: %v", err)
-	}
-	rt2, err := builder(configTOML)
-	if err != nil {
-		t.Fatalf("second builder call: %v", err)
-	}
-	if rt1 != rt2 {
-		t.Fatalf("builder returned distinct runtimes %p and %p for identical config", rt1, rt2)
-	}
-
 	const sessions = 6
 	start := make(chan struct{})
 	errCh := make(chan error, sessions)
@@ -305,6 +397,12 @@ func TestCachedRuntimeBuilderConcurrentSessions(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			<-start
+
+			rt, buildErr := builder(configTOML)
+			if buildErr != nil {
+				errCh <- fmt.Errorf("session %d builder: %w", idx, buildErr)
+				return
+			}
 
 			ownMetric := fmt.Sprintf("session_%d_counter", idx)
 			script := &scriptrt.Script{
@@ -317,7 +415,7 @@ def record_own():
 `, ownMetric, idx, ownMetric, idx),
 			}
 
-			sess, loadErr := rt1.LoadScript(script)
+			sess, loadErr := rt.LoadScript(script)
 			if loadErr != nil {
 				errCh <- fmt.Errorf("session %d LoadScript: %w", idx, loadErr)
 				return
@@ -347,5 +445,122 @@ def record_own():
 
 	for runErr := range errCh {
 		t.Error(runErr)
+	}
+
+	collected := collectMetrics(t, reader)
+	for i := range sessions {
+		name := fmt.Sprintf("session_%d_counter", i)
+		m, ok := collected[name]
+		if !ok {
+			t.Fatalf("expected exported metric %q, got none", name)
+		}
+		sum, ok := m.Data.(metricdata.Sum[int64])
+		if !ok {
+			t.Fatalf("metric %q data type = %T, want Sum[int64]", name, m.Data)
+		}
+		if len(sum.DataPoints) != 1 || sum.DataPoints[0].Value != 1 {
+			t.Fatalf("metric %q data points = %+v, want single point with value 1", name, sum.DataPoints)
+		}
+	}
+}
+
+// Not parallel: overrides the process-global OTel MeterProvider to assert that
+// Starlark metric declarations from one builder call do not leak into or shadow
+// subsequent calls sharing the same cached configTOML.
+func TestCachedRuntimeBuilderIsolatesMetricsAcrossCalls(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	prevMP := otel.GetMeterProvider()
+	otel.SetMeterProvider(mp)
+	t.Cleanup(func() {
+		otel.SetMeterProvider(prevMP)
+		_ = mp.Shutdown(context.Background())
+	})
+
+	logger := slogt.New(t)
+	executor := workflowexec.NewTenantExecutor(workflowexec.ModeMulti)
+	builder := NewCachedRuntimeBuilder(logger, executor)
+
+	const configTOML = `datacenter = "isolated-dc"`
+
+	// Call 1 loads a script (without recording) that declares a counter and a
+	// histogram with bounds [1, 5].
+	rtA, err := builder(configTOML)
+	if err != nil {
+		t.Fatalf("builder call A: %v", err)
+	}
+	scriptA := &scriptrt.Script{
+		Name: "script_a.star",
+		Contents: `
+metrics.define_int_counter("only_in_a", "defined only by script A")
+metrics.define_float_histogram("shared_hist", "hist from A", [1.0, 5.0])
+`,
+	}
+	if _, loadErr := rtA.LoadScript(scriptA); loadErr != nil {
+		t.Fatalf("LoadScript A: %v", loadErr)
+	}
+
+	// Call 2 hits the same cached configTOML. It tries to emit "only_in_a"
+	// without declaring it (must be skipped, not leaked from A) and declares
+	// "shared_hist" with bounds [10, 20] before recording 7.0 (must use B's
+	// bounds, not A's).
+	rtB, err := builder(configTOML)
+	if err != nil {
+		t.Fatalf("builder call B: %v", err)
+	}
+	scriptB := &scriptrt.Script{
+		Name: "script_b.star",
+		Contents: `
+metrics.define_float_histogram("shared_hist", "hist from B", [10.0, 20.0])
+
+def run():
+    metrics.increment_int_counter("only_in_a", 1)
+    metrics.record_float_histogram("shared_hist", 7.0)
+`,
+	}
+	sessB, err := rtB.LoadScript(scriptB)
+	if err != nil {
+		t.Fatalf("LoadScript B: %v", err)
+	}
+	runFn, err := sessB.GetGlobal("run")
+	if err != nil {
+		t.Fatalf("GetGlobal run: %v", err)
+	}
+
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		_, callErr := sessB.Execute(runFn, &scriptrt.Args{}, scriptrt.WithTemporalThreadModifier(ctx))
+		return callErr
+	})
+	if !env.IsWorkflowCompleted() || env.GetWorkflowError() != nil {
+		t.Fatalf("script B workflow failed: %v", env.GetWorkflowError())
+	}
+
+	collected := collectMetrics(t, reader)
+	if _, leaked := collected["only_in_a"]; leaked {
+		t.Fatal("counter \"only_in_a\" declared by call A leaked into call B")
+	}
+
+	histMetric, ok := collected["shared_hist"]
+	if !ok {
+		t.Fatal("expected \"shared_hist\" to be exported by call B")
+	}
+	if histMetric.Description != "hist from B" {
+		t.Fatalf("shared_hist description = %q, want %q", histMetric.Description, "hist from B")
+	}
+	histData, ok := histMetric.Data.(metricdata.Histogram[float64])
+	if !ok {
+		t.Fatalf("shared_hist data type = %T, want Histogram[float64]", histMetric.Data)
+	}
+	if len(histData.DataPoints) != 1 {
+		t.Fatalf("shared_hist data points = %d, want 1", len(histData.DataPoints))
+	}
+	dp := histData.DataPoints[0]
+	if !slices.Equal(dp.Bounds, []float64{10, 20}) {
+		t.Fatalf("shared_hist bounds = %v, want [10 20] (call A's bounds shadowed call B)", dp.Bounds)
+	}
+	if !slices.Equal(dp.BucketCounts, []uint64{1, 0, 0}) {
+		t.Fatalf("shared_hist bucket counts = %v, want [1 0 0] for value 7.0 under [10 20]", dp.BucketCounts)
 	}
 }

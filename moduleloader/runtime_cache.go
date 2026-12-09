@@ -6,7 +6,6 @@ package moduleloader
 import (
 	"container/list"
 	"crypto/sha256"
-	"io"
 	"log/slog"
 	"slices"
 	"sync"
@@ -40,11 +39,7 @@ func newRuntimeCache(maxEntries int, build func(configTOML string) (*scriptrt.Ru
 }
 
 func runtimeCacheKey(configTOML string) [32]byte {
-	h := sha256.New()
-	_, _ = io.WriteString(h, configTOML)
-	var sum [32]byte
-	h.Sum(sum[:0])
-	return sum
+	return sha256.Sum256([]byte(configTOML))
 }
 
 func (c *runtimeCache) get(configTOML string) (*scriptrt.Runtime, error) {
@@ -91,18 +86,45 @@ func (c *runtimeCache) get(configTOML string) (*scriptrt.Runtime, error) {
 	return rt, nil
 }
 
-// NewCachedRuntimeBuilder returns a runtime builder that caches constructed
-// *scriptrt.Runtime instances in a bounded LRU keyed by the SHA-256 digest of
-// configTOML. Errors are never cached. Builds run outside the cache mutex and
-// concurrent misses for the same config deduplicate on store.
+// NewCachedRuntimeBuilder returns a runtime builder backed by a bounded LRU
+// cache of immutable template *scriptrt.Runtime instances keyed by the SHA-256
+// digest of configTOML (default capacity 256).
+//
+// Each call returns a shallow Runtime.Clone() that shares immutable modules,
+// Starlark types, and the compiled program cache while isolating mutable
+// modules (such as metrics) per call. External placeholders ({env:}, {file:},
+// {jsonfile:}, {jsonfile_as_file:}) and environment fallbacks are resolved once
+// on cache miss and retained until eviction or process restart, matching
+// DynamicActivityDefinition and NewCachedDynamicHTTPMuxBuilder. Errors are
+// never cached. Builds run outside the cache mutex and concurrent misses for
+// the same config deduplicate on store.
 func NewCachedRuntimeBuilder(
 	logger *slog.Logger,
 	tenantWorkflowExecutor *workflowexec.TenantExecutor,
 	opts ...DynamicDefinitionOption,
 ) func(configTOML string) (*scriptrt.Runtime, error) {
+	return NewCachedRuntimeBuilderWithMaxEntries(logger, tenantWorkflowExecutor, defaultRuntimeCacheMaxEntries, opts...)
+}
+
+// NewCachedRuntimeBuilderWithMaxEntries behaves like NewCachedRuntimeBuilder
+// with an explicit entry-count cap. Callers with high config churn (such as
+// historical replay indexers) can use a separate smaller cache so they never
+// evict live tenant runtimes.
+func NewCachedRuntimeBuilderWithMaxEntries(
+	logger *slog.Logger,
+	tenantWorkflowExecutor *workflowexec.TenantExecutor,
+	maxEntries int,
+	opts ...DynamicDefinitionOption,
+) func(configTOML string) (*scriptrt.Runtime, error) {
 	clonedOpts := slices.Clone(opts)
-	cache := newRuntimeCache(defaultRuntimeCacheMaxEntries, func(configTOML string) (*scriptrt.Runtime, error) {
+	cache := newRuntimeCache(maxEntries, func(configTOML string) (*scriptrt.Runtime, error) {
 		return ConstructRuntimeFromTOML(logger, configTOML, tenantWorkflowExecutor, clonedOpts...)
 	})
-	return cache.get
+	return func(configTOML string) (*scriptrt.Runtime, error) {
+		template, err := cache.get(configTOML)
+		if err != nil {
+			return nil, err
+		}
+		return template.Clone(), nil
+	}
 }

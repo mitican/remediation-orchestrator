@@ -9,6 +9,7 @@ package tenantmanager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -285,14 +286,26 @@ func (m *TenantManager) GetConfigByUUID(ctx context.Context, tenantUUID uuid.UUI
 	return info.ConfigTOML, nil
 }
 
-// GetDynamicConfig fetches the ConfigTOML for a tenant by ID.
-// Accepts both raw UUIDs and human-readable tenant IDs (e.g. "default").
+// GetDynamicConfig fetches the ConfigTOML for an active tenant by ID without
+// parsing TOML or constructing UI metadata. Accepts both raw UUIDs and
+// human-readable tenant IDs (e.g. "default"). Returns "" when the tenant has
+// no active config.
 func (m *TenantManager) GetDynamicConfig(ctx context.Context, tenantID string) (string, error) {
-	info, err := m.ResolveTenant(ctx, tenantID)
+	t, err := m.resolveActiveTenantRecord(ctx, tenantID)
 	if err != nil {
 		return "", fmt.Errorf("failed to get tenant %q: %w", tenantID, err)
 	}
-	return info.ConfigTOML, nil
+	config, err := m.store.GetActiveConfig(ctx, t.UUID)
+	if err != nil {
+		if errors.Is(err, tenantstore.ErrConfigNotFound) {
+			return "", nil
+		}
+		return "", fmt.Errorf("failed to get active config for tenant %q: %w", tenantID, err)
+	}
+	if config == nil {
+		return "", nil
+	}
+	return config.ConfigTOML, nil
 }
 
 // GetDynamicConfigSnapshot fetches the active ConfigTOML and stable config

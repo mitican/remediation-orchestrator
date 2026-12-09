@@ -996,3 +996,69 @@ func TestTenantManager_DeactivateTenant(t *testing.T) {
 		t.Errorf("tenant status = %q, want %q", tnt.Status, tenantstore.TenantStatusSuspended)
 	}
 }
+
+func TestTenantManager_GetDynamicConfigSkipsDynamicUIBuilder(t *testing.T) {
+	ctx := context.Background()
+	store := newMockTenantStore()
+
+	dynamicLoads := 0
+	countingSpec := func(parsed *moduleloader.ParsedTOMLConfig, infra moduleloader.ModuleInfra) modules.ModuleSpec {
+		return modules.ModuleSpec{
+			Name: "dynamic-mod",
+			Load: func(l *modules.Loader) (modules.ModuleFeatures, error) {
+				dynamicLoads++
+				if !slices.Contains(parsed.GetModuleNames(), "dynamic-mod") {
+					return modules.ModuleFeatures{}, modules.ErrDependencyNotConfigured
+				}
+				return modules.ModuleFeatures{
+					Name:   "dynamic-mod",
+					Module: &fakeUIModule{name: "dynamic-mod", navID: "dynamic"},
+				}, nil
+			},
+		}
+	}
+
+	manager := NewTenantManager(store, WithDynamicUIBuilder(
+		moduleloader.WithAdditionalModuleSpec(countingSpec),
+	))
+
+	activeID := "tenant-active"
+	activeTenant := &tenantstore.Tenant{UUID: uuid.New(), ID: &activeID, Status: tenantstore.TenantStatusActive}
+	store.tenants[activeTenant.UUID] = activeTenant
+	store.configs[activeTenant.UUID] = &tenantstore.TenantConfig{
+		TenantUUID: activeTenant.UUID,
+		ConfigTOML: "[modules.dynamic-mod]",
+		Version:    1,
+	}
+
+	noConfigID := "tenant-empty"
+	noConfigTenant := &tenantstore.Tenant{UUID: uuid.New(), ID: &noConfigID, Status: tenantstore.TenantStatusActive}
+	store.tenants[noConfigTenant.UUID] = noConfigTenant
+
+	suspendedID := "tenant-suspended"
+	suspendedTenant := &tenantstore.Tenant{UUID: uuid.New(), ID: &suspendedID, Status: tenantstore.TenantStatusSuspended}
+	store.tenants[suspendedTenant.UUID] = suspendedTenant
+
+	got, err := manager.GetDynamicConfig(ctx, activeID)
+	if err != nil {
+		t.Fatalf("GetDynamicConfig(active) error = %v", err)
+	}
+	if got != "[modules.dynamic-mod]" {
+		t.Fatalf("GetDynamicConfig(active) = %q, want %q", got, "[modules.dynamic-mod]")
+	}
+	if dynamicLoads != 0 {
+		t.Fatalf("GetDynamicConfig invoked dynamic UI module loader %d times, want 0", dynamicLoads)
+	}
+
+	emptyGot, err := manager.GetDynamicConfig(ctx, noConfigID)
+	if err != nil {
+		t.Fatalf("GetDynamicConfig(noConfig) error = %v", err)
+	}
+	if emptyGot != "" {
+		t.Fatalf("GetDynamicConfig(noConfig) = %q, want empty string", emptyGot)
+	}
+
+	if _, err := manager.GetDynamicConfig(ctx, suspendedID); !errors.Is(err, tenantstore.ErrTenantNotFound) {
+		t.Fatalf("GetDynamicConfig(suspended) error = %v, want ErrTenantNotFound", err)
+	}
+}

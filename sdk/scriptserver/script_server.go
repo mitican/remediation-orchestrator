@@ -52,9 +52,10 @@ type ScriptServer struct {
 
 // runtimeForRequest returns the runtime used to load scripts. The default
 // tenant uses the global Remediation Orchestrator runtime (which the static loader populated
-// at startup). Non-default tenants get a per-tenant runtime built fresh from
-// the tenant's TOML config, so scripts that invoke module functions at top
-// level (e.g. slurm.on_drain_node) can run during validation.
+// at startup). Non-default tenants get a per-tenant runtime resolved from
+// the tenant's TOML config (sharing immutable cached modules while isolating
+// per-call mutable module state such as metrics), so scripts that invoke module
+// functions at top level (e.g. slurm.on_drain_node) can run during validation.
 func (ss *ScriptServer) runtimeForRequest(ctx context.Context) (*scriptrt.Runtime, error) {
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 	if tenantUUID == tenant.DefaultTenantUUID {

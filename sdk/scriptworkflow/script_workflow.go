@@ -40,8 +40,10 @@ const (
 	ScriptWorkflowDefBlueGreenRoutingWorkflowVersionKey = "script-workflow-def-blue-green-routing"
 )
 
-// RuntimeBuilder constructs a per-tenant *scriptrt.Runtime from a TOML config
+// RuntimeBuilder returns a per-tenant *scriptrt.Runtime for a TOML config
 // string. Called from within the workflow after fetching config via activity.
+// Implementations may reuse cached immutable module instances across calls
+// while isolating per-call mutable module state (such as metrics).
 // Injected to avoid import cycles with moduleloader.
 type RuntimeBuilder func(configTOML string) (*scriptrt.Runtime, error)
 

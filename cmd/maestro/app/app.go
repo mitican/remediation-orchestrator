@@ -700,13 +700,14 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 
 	// Onboarding smoke tests validate a draft config before it is activated, so
 	// the dispatch-time runtime must be built from that specific config version
-	// rather than the tenant's active config (which may not exist yet).
+	// rather than the tenant's active config (which may not exist yet). Kept
+	// uncached so one-shot draft configs never pollute the live runtime LRU.
 	maestro.SetConfigRefRuntimeBuilder(func(ctx context.Context, tenantID string, ref tenant.ConfigRef) (*scriptrt.Runtime, error) {
 		snap, fetchErr := tenantManager.GetDynamicConfigSnapshotByRef(ctx, tenantID, ref)
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		tenantRT, constructErr := cachedRuntimeBuilder(snap.ConfigTOML)
+		tenantRT, constructErr := moduleloader.ConstructRuntimeFromTOML(logger, snap.ConfigTOML, tenantWorkflowExecutor)
 		if constructErr != nil {
 			return nil, fmt.Errorf("%w: %w", core.ErrRequestedConfigVersionCannotLoadScript, constructErr)
 		}
@@ -797,8 +798,12 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		return err
 	}
 
-	// Initialize script indexer (always enabled)
-	scriptindexer.New(ctx, pgxStore, pgxStore.Pool(), c, rt, logger, scriptindexer.DefaultConfig(), temporalWorker, authMux, tenantWorkflowExecutor, cachedRuntimeBuilder)
+	// Initialize script indexer (always enabled) with its own smaller runtime
+	// cache so bulk historical replays reuse repeated configs without evicting
+	// active tenants from the live runtime cache.
+	const indexerRuntimeCacheMaxEntries = 32
+	indexerRuntimeBuilder := moduleloader.NewCachedRuntimeBuilderWithMaxEntries(logger, tenantWorkflowExecutor, indexerRuntimeCacheMaxEntries)
+	scriptindexer.New(ctx, pgxStore, pgxStore.Pool(), c, rt, logger, scriptindexer.DefaultConfig(), temporalWorker, authMux, tenantWorkflowExecutor, indexerRuntimeBuilder)
 
 	// Initialize temporal workflow indexer
 	err = temporalindexer.SetupTemporalWorkflowIndexer(ctx, pgxStore, pgxStore.Pool(), c, temporalindexer.DefaultConfig(),

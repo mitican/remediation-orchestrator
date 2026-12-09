@@ -289,7 +289,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		return cachedRuntimeBuilder(snapshot.ConfigTOML)
+		return moduleloader.ConstructRuntimeFromTOML(env.logger, snapshot.ConfigTOML, env.TenantWorkflowExecutor, dynamicDefinitionOptions...)
 	})
 
 	// Set up dynamic module loading for the script server and workflow runtime.
@@ -331,7 +331,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	// Match production route availability; bundle releases require the PostgreSQL store.
 	if pgxStore != nil {
 		bundleRuntimeBuilder := func(_ context.Context, _ uuid.UUID, configTOML string) (*scriptrt.Runtime, error) {
-			return cachedRuntimeBuilder(configTOML)
+			return moduleloader.ConstructRuntimeFromTOML(env.logger, configTOML, env.TenantWorkflowExecutor, dynamicDefinitionOptions...)
 		}
 		scriptbundleapi.NewServer(
 			env.logger,
