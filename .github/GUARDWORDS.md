@@ -34,7 +34,10 @@ controller for the candidate after restoring service.
 
 ## Local development
 
-Install `pre-commit` and run `pre-commit install` in this checkout. NVIDIA developers
+Install `pre-commit` and run `pre-commit install` in this checkout. Installing hooks
+enables `guardwords` alongside the Bazel checks and formatters in
+`.pre-commit-config.yaml` (see [CONTRIBUTING.md](../CONTRIBUTING.md#pre-commit-hooks)
+for the `bazelisk`/`bazel` `PATH` requirement and `SKIP=` usage). NVIDIA developers
 with catalog access should clone the private policy repository using authenticated
 Git credentials, check out the approved `snapshots/<digest>` branch, and set `GUARDWORDS_POLICY_DIR`
 to its absolute path. It must contain `guardwords.json` and `private-modules.json`.

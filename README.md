@@ -69,8 +69,10 @@ For more detail, see the [architecture overview](docs/docs/concepts/architecture
 [secrets management guide](docs/docs/guides/secrets-management.md), and
 [documentation sources](docs/).
 
-[Guardword checks](.github/GUARDWORDS.md) describes the local pre-commit hook,
-private catalog access, and the required GitHub check.
+[Guardword checks](.github/GUARDWORDS.md) describes the guardwords pre-commit hook,
+private catalog access, and the required GitHub check. See
+[Pre-commit hooks](CONTRIBUTING.md#pre-commit-hooks) for all local hooks configured
+in `.pre-commit-config.yaml`.
 
 ## Prerequisites
 

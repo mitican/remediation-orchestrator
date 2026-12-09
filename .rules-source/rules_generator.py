@@ -248,7 +248,7 @@ def generate_all(repo_root: Path):
     print("✓ All files generated successfully!")
 
 
-def check_all(repo_root: Path):
+def check_all(repo_root: Path, *, allow_staged: bool = False):
     """Validate that all generated outputs are in sync with .rules-source."""
     from rules_sync import check_generated_outputs
 
@@ -256,5 +256,9 @@ def check_all(repo_root: Path):
     if not source_rules:
         return
     source_skills = load_source_skills(repo_root / ".rules-source" / SKILLS_SOURCE)
-    check_generated_outputs(repo_root, build_expected_outputs(repo_root, source_rules, source_skills))
+    check_generated_outputs(
+        repo_root,
+        build_expected_outputs(repo_root, source_rules, source_skills),
+        allow_staged=allow_staged,
+    )
     print("✓ All generated rule outputs are in sync!")

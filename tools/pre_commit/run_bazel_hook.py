@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Run Bazel-backed pre-commit hooks with Bazelisk fallback, deletion detection, and untracked checks."""
+"""Run Bazel-backed pre-commit hooks, preferring bazelisk with bazel fallback."""
 
 from __future__ import annotations
 
@@ -20,39 +20,71 @@ from typing import Mapping, Sequence
 
 @dataclass(frozen=True)
 class HookSpec:
-    hook_id: str
     bazel_args: tuple[str, ...]
     forward_filenames: bool = False
     files_regex: str | None = None
     check_untracked: bool = False
 
 
+BAZEL_MOD_TIDY_FILES_REGEX = (
+    r"^("
+    r"(.*/)?go\.(mod|sum)"
+    r"|.*\.go"
+    r"|MODULE\.bazel(\.lock)?"
+    r"|helm/MODULE\.bazel"
+    r"|helm/bazel/tools\.lock\.json"
+    r"|helm/bazel/upstream_charts\.bzl"
+    r"|helm/helmfile/locks/upstream\.lock\.json"
+    r"|package\.json"
+    r"|pnpm-lock\.yaml"
+    r"|\.npmrc"
+    r"|\.nvmrc"
+    r"|\.bazelignore"
+    r"|\.rules-source/requirements_lock\.txt"
+    r"|third_party/java/maven_install\.json"
+    r"|(rules/playwright|third_party/embedded_postgres)/.*\.bzl"
+    r"|docs/helm_docs\.(bzl|json)"
+    r"|(validation/images/debian_curl|rules/playwright|integration/sim/sshdockersim/ssh_server)/apt/.*"
+    r"|(bazel/patches|third_party)/.*\.patch"
+    r")$"
+)
+
+RULES_GENERATOR_FILES_REGEX = (
+    r"^(\.rules-source/|(.*/)?AGENTS\.md$|\.cursor/rules/.*\.mdc$|\.claude/rules/.*\.md$|\.(claude|agents)/skills/)"
+)
+
 HOOK_SPECS: dict[str, HookSpec] = {
     "go-mod-tidy": HookSpec(
-        hook_id="go-mod-tidy",
         bazel_args=("run", "@rules_go//go", "--", "mod", "tidy"),
-        files_regex=r"^(go\.mod|go\.sum|.*\.go)$",
+        files_regex=r"^((.*/)?go\.(mod|sum)|.*\.go)$",
+        check_untracked=True,
     ),
     "bazel-mod-tidy": HookSpec(
-        hook_id="bazel-mod-tidy",
         bazel_args=("mod", "tidy"),
-        files_regex=r"^(go\.mod|go\.sum|.*\.go|MODULE\.bazel)$",
+        files_regex=BAZEL_MOD_TIDY_FILES_REGEX,
+        check_untracked=True,
+    ),
+    "moduleaudit": HookSpec(
+        bazel_args=("run", "//tools/moduleaudit"),
+        files_regex=r"^.*\.go$",
+        check_untracked=True,
+    ),
+    "moduleforms": HookSpec(
+        bazel_args=("run", "//tools/moduleforms"),
+        files_regex=r"^(modules|tools/moduleforms)/.*\.go$",
+        check_untracked=True,
     ),
     "gazelle": HookSpec(
-        hook_id="gazelle",
         bazel_args=("run", "//tools/gazelle"),
         check_untracked=True,
     ),
     "format": HookSpec(
-        hook_id="format",
         bazel_args=("run", "//tools/format", "--"),
         forward_filenames=True,
     ),
     "rules-generator": HookSpec(
-        hook_id="rules-generator",
-        bazel_args=("run", "//.rules-source:generate-rules"),
-        files_regex=r"^\.rules-source/",
-        check_untracked=True,
+        bazel_args=("run", "//.rules-source:generate-rules", "--", "--check", "--allow-staged"),
+        files_regex=RULES_GENERATOR_FILES_REGEX,
     ),
 }
 
@@ -67,6 +99,13 @@ def resolve_bazel_executable(env: Mapping[str, str]) -> str | None:
     if not path:
         return None
     return shutil.which("bazelisk", path=path) or shutil.which("bazel", path=path)
+
+
+def _normalize_format_path(path: str) -> str:
+    """Prefix relative filenames with `./` so leading `-` and `@` paths cannot be parsed as flags or argfiles."""
+    if path.startswith(("./", "/")):
+        return path
+    return f"./{path}"
 
 
 def _run_git(
@@ -90,6 +129,7 @@ def _run_git(
 def _list_deleted_paths(repo_root: Path, env: Mapping[str, str]) -> list[str]:
     base_args = [
         "diff",
+        "--no-relative",
         "--no-ext-diff",
         "--no-textconv",
         "--no-renames",
@@ -113,75 +153,70 @@ def _list_deleted_paths(repo_root: Path, env: Mapping[str, str]) -> list[str]:
     return [os.fsdecode(part) for part in result.stdout.split(b"\0") if part]
 
 
-def parse_porcelain_v1_z_untracked(output: bytes) -> set[str]:
-    """Extract untracked paths from `git status --porcelain=v1 -z --untracked-files=all`."""
-    tokens = output.split(b"\0")
-    untracked: set[str] = set()
-    index = 0
-    while index < len(tokens):
-        entry = tokens[index]
-        index += 1
-        if len(entry) < 4:
-            continue
-        xy = entry[:2]
-        path = os.fsdecode(entry[3:])
-        if xy == b"??":
-            untracked.add(path)
-        elif b"R" in xy or b"C" in xy:
-            # Porcelain -z emits a paired source path after rename/copy entries.
-            index += 1
-    return untracked
-
-
 def _list_untracked_files(repo_root: Path, env: Mapping[str, str]) -> set[str]:
     result = _run_git(
-        ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        ["ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/"],
         repo_root=repo_root,
         env=env,
     )
     if result.returncode != 0:
         detail = result.stderr.decode("utf-8", errors="replace").strip()
-        raise GitCommandError(f"git status failed (exit {result.returncode}): {detail}")
-    return parse_porcelain_v1_z_untracked(result.stdout)
+        raise GitCommandError(f"git ls-files failed (exit {result.returncode}): {detail}")
+    return {os.fsdecode(part) for part in result.stdout.split(b"\0") if part}
 
 
-def _list_tracked_dirs(repo_root: Path, env: Mapping[str, str]) -> set[str]:
-    result = _run_git(["ls-files", "-z"], repo_root=repo_root, env=env)
+def _list_tracked_files(repo_root: Path, env: Mapping[str, str]) -> set[str]:
+    result = _run_git(["ls-files", "--full-name", "-z", "--", ":/"], repo_root=repo_root, env=env)
     if result.returncode != 0:
         detail = result.stderr.decode("utf-8", errors="replace").strip()
         raise GitCommandError(f"git ls-files failed (exit {result.returncode}): {detail}")
-    return {posixpath.dirname(os.fsdecode(part)) for part in result.stdout.split(b"\0") if part}
+    return {os.fsdecode(part) for part in result.stdout.split(b"\0") if part}
 
 
-def _is_rules_generator_owned(path: str) -> bool:
-    if path == "AGENTS.md":
-        return True
-    if path.startswith(".claude/skills/") or path.startswith(".agents/skills/"):
-        return True
-    parts = path.split("/")
-    if len(parts) == 3 and parts[0] == ".cursor" and parts[1] == "rules" and parts[2].endswith(".mdc"):
-        return True
-    if len(parts) == 3 and parts[0] == ".claude" and parts[1] == "rules" and parts[2].endswith(".md"):
-        return True
+def _is_hook_generated_output(hook_id: str, path: str) -> bool:
+    basename = posixpath.basename(path)
+    if hook_id == "go-mod-tidy":
+        return basename in {"go.mod", "go.sum"}
+    if hook_id == "bazel-mod-tidy":
+        return path in {"MODULE.bazel", "MODULE.bazel.lock"}
+    if hook_id == "moduleaudit":
+        return path == "modules/all/modules_generated.go"
+    if hook_id == "moduleforms":
+        return path.startswith("modules/") and basename == "form_generated.go"
+    if hook_id == "gazelle":
+        return basename in {"BUILD.bazel", "BUILD"}
     return False
 
 
-def _owned_untracked_files(
+def _problematic_untracked_files(
     hook_id: str,
+    untracked_before: set[str],
     untracked_after: set[str],
     *,
     repo_root: Path,
     env: Mapping[str, str],
-) -> set[str]:
-    if hook_id == "rules-generator":
-        return {path for path in untracked_after if _is_rules_generator_owned(path)}
-    if hook_id == "gazelle":
-        candidates = {path for path in untracked_after if posixpath.basename(path) in {"BUILD.bazel", "BUILD"}}
-        if not candidates:
-            return set()
-        tracked_dirs = _list_tracked_dirs(repo_root, env)
-        return {path for path in candidates if posixpath.dirname(path) in tracked_dirs}
-    return set()
+) -> list[str]:
+    candidates = {path for path in untracked_after if _is_hook_generated_output(hook_id, path)}
+    if not candidates:
+        return []
+
+    if hook_id != "gazelle":
+        return sorted(candidates)
+
+    tracked_files = _list_tracked_files(repo_root, env)
+    tracked_dirs = {posixpath.dirname(path) for path in tracked_files}
+    dirs_with_build_bazel = {
+        posixpath.dirname(path) for path in tracked_files if posixpath.basename(path) == "BUILD.bazel"
+    }
+
+    newly_created = candidates - untracked_before
+    owned = {path for path in candidates if posixpath.dirname(path) in tracked_dirs}
+    flagged = newly_created | owned
+    return sorted(
+        path
+        for path in flagged
+        if not (posixpath.basename(path) == "BUILD" and posixpath.dirname(path) in dirs_with_build_bazel)
+    )
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -198,7 +233,8 @@ def main(
     env: Mapping[str, str] | None = None,
 ) -> int:
     args = _parse_args(argv)
-    spec = HOOK_SPECS[args.hook_id]
+    hook_id = args.hook_id
+    spec = HOOK_SPECS[hook_id]
     resolved_root = Path.cwd() if repo_root is None else repo_root
     resolved_env: Mapping[str, str] = os.environ if env is None else env
 
@@ -209,7 +245,7 @@ def main(
         try:
             deleted_paths = _list_deleted_paths(resolved_root, resolved_env)
         except GitCommandError as exc:
-            print(f"{spec.hook_id}: {exc}", file=sys.stderr)
+            print(f"{hook_id}: {exc}", file=sys.stderr)
             return 1
         pattern = re.compile(spec.files_regex)
         if not any(pattern.search(path) for path in deleted_paths):
@@ -218,7 +254,7 @@ def main(
     bazel_exe = resolve_bazel_executable(resolved_env)
     if bazel_exe is None:
         print(
-            f"{spec.hook_id}: neither 'bazelisk' nor 'bazel' was found on PATH. "
+            f"{hook_id}: neither 'bazelisk' nor 'bazel' was found on PATH. "
             "Install Bazelisk (see CONTRIBUTING.md) and ensure it is on PATH.",
             file=sys.stderr,
         )
@@ -229,17 +265,20 @@ def main(
         try:
             untracked_before = _list_untracked_files(resolved_root, resolved_env)
         except GitCommandError as exc:
-            print(f"{spec.hook_id}: {exc}", file=sys.stderr)
+            print(f"{hook_id}: {exc}", file=sys.stderr)
             return 1
 
     cmd = [bazel_exe, *spec.bazel_args]
     if spec.forward_filenames:
-        cmd.extend(args.filenames)
+        cmd.extend(_normalize_format_path(path) for path in args.filenames)
+
+    child_env = dict(resolved_env)
+    child_env["BAZEL"] = bazel_exe
 
     try:
-        result = subprocess.run(cmd, cwd=resolved_root, env=resolved_env, check=False)
+        result = subprocess.run(cmd, cwd=resolved_root, env=child_env, check=False)
     except OSError as exc:
-        print(f"{spec.hook_id}: failed to execute {bazel_exe}: {exc}", file=sys.stderr)
+        print(f"{hook_id}: failed to execute {bazel_exe}: {exc}", file=sys.stderr)
         return 1
 
     if result.returncode != 0:
@@ -248,19 +287,19 @@ def main(
     if spec.check_untracked:
         try:
             untracked_after = _list_untracked_files(resolved_root, resolved_env)
-            owned_untracked = _owned_untracked_files(
-                spec.hook_id,
+            problematic = _problematic_untracked_files(
+                hook_id,
+                untracked_before,
                 untracked_after,
                 repo_root=resolved_root,
                 env=resolved_env,
             )
         except GitCommandError as exc:
-            print(f"{spec.hook_id}: {exc}", file=sys.stderr)
+            print(f"{hook_id}: {exc}", file=sys.stderr)
             return 1
 
-        problematic = sorted((untracked_after - untracked_before) | owned_untracked)
         if problematic:
-            print(f"{spec.hook_id}: untracked generated file(s) detected:", file=sys.stderr)
+            print(f"{hook_id}: untracked generated file(s) detected:", file=sys.stderr)
             for path in problematic:
                 print(f"  {path}", file=sys.stderr)
             print(

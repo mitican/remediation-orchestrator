@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@nv_maestro_rules_source_pip//:requirements.bzl", "requirement")
-load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
 
-py_binary(
+py_library(
     name = "run_bazel_hook",
     srcs = ["run_bazel_hook.py"],
-    python_version = "3.11",
+    imports = ["."],
 )
 
 py_test(
@@ -15,6 +15,7 @@ py_test(
     size = "small",
     srcs = ["run_bazel_hook_test.py"],
     data = ["//:.pre-commit-config.yaml"],
+    env = {"PRE_COMMIT_CONFIG": "$(rlocationpath //:.pre-commit-config.yaml)"},
     imports = ["."],
     python_version = "3.11",
     deps = [

@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -26,19 +27,28 @@ import run_bazel_hook
 
 
 def _committed_pre_commit_config() -> Path:
-    try:
-        from python.runfiles import runfiles
+    rloc = os.environ.get("PRE_COMMIT_CONFIG")
+    if rloc:
+        try:
+            from python.runfiles import runfiles
 
-        path = runfiles.Create().Rlocation("_main/.pre-commit-config.yaml")
-    except ImportError:
-        path = None
-    return Path(path or Path(__file__).resolve().parents[2] / ".pre-commit-config.yaml")
+            created = runfiles.Create()
+            if created is not None:
+                resolved = created.Rlocation(rloc)
+                if resolved:
+                    return Path(resolved)
+        except ImportError:
+            pass
+    return Path(__file__).resolve().parents[2] / ".pre-commit-config.yaml"
 
 
 def _clean_git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
     env.pop("PRE_COMMIT_FROM_REF", None)
     env.pop("PRE_COMMIT_TO_REF", None)
+    env.pop("BAZEL", None)
     if extra:
         env.update(extra)
     return env
@@ -49,23 +59,30 @@ class PreCommitConfigTest(unittest.TestCase):
         config_path = _committed_pre_commit_config()
         config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
 
-        repos = config["repos"]
-        self.assertEqual(len(repos), 1)
-        self.assertEqual(repos[0]["repo"], "local")
+        self.assertEqual(config.get("default_stages"), ["pre-commit"])
 
-        hooks = repos[0]["hooks"]
-        hook_ids = [hook["id"] for hook in hooks]
+        local_hooks: list[dict[str, object]] = []
+        for repo in config["repos"]:
+            if repo.get("repo") == "local":
+                local_hooks.extend(repo.get("hooks", []))
+
+        hook_ids = [hook["id"] for hook in local_hooks]
         expected_order = [
             "guardwords",
             "go-mod-tidy",
             "bazel-mod-tidy",
+            "moduleaudit",
+            "moduleforms",
             "gazelle",
             "format",
             "rules-generator",
         ]
-        self.assertEqual(hook_ids, expected_order)
+        for hook_id in expected_order:
+            self.assertIn(hook_id, hook_ids, f"missing hook {hook_id}")
+        positions = [hook_ids.index(hook_id) for hook_id in expected_order]
+        self.assertEqual(positions, sorted(positions), f"unexpected hook order: {hook_ids}")
 
-        by_id = {hook["id"]: hook for hook in hooks}
+        by_id = {hook["id"]: hook for hook in local_hooks}
 
         guardwords = by_id["guardwords"]
         self.assertEqual(
@@ -77,7 +94,15 @@ class PreCommitConfigTest(unittest.TestCase):
         self.assertIs(guardwords["always_run"], True)
         self.assertIs(guardwords["verbose"], True)
 
-        bazel_hooks = ["go-mod-tidy", "bazel-mod-tidy", "gazelle", "format", "rules-generator"]
+        bazel_hooks = [
+            "go-mod-tidy",
+            "bazel-mod-tidy",
+            "moduleaudit",
+            "moduleforms",
+            "gazelle",
+            "format",
+            "rules-generator",
+        ]
         self.assertEqual(set(run_bazel_hook.HOOK_SPECS.keys()), set(bazel_hooks))
 
         for hook_id in bazel_hooks:
@@ -93,6 +118,7 @@ class PreCommitConfigTest(unittest.TestCase):
                 self.assertIs(hook["pass_filenames"], False)
                 self.assertIs(hook["always_run"], True)
                 self.assertNotIn("files", hook)
+                self.assertTrue(spec.check_untracked, hook_id)
             else:
                 self.assertEqual(
                     hook["entry"],
@@ -104,20 +130,90 @@ class PreCommitConfigTest(unittest.TestCase):
                 if hook_id == "format":
                     self.assertIs(hook.get("always_run", False), False)
                     self.assertNotIn("files", hook)
+                    self.assertFalse(spec.check_untracked)
                 else:
                     self.assertIs(hook["always_run"], True, hook_id)
                     self.assertEqual(hook["files"], spec.files_regex, hook_id)
+                    self.assertEqual(hook.get("types"), [], hook_id)
+                    self.assertEqual(hook.get("types_or"), ["file", "symlink"], hook_id)
+                    if hook_id == "rules-generator":
+                        self.assertEqual(
+                            spec.bazel_args,
+                            ("run", "//.rules-source:generate-rules", "--", "--check", "--allow-staged"),
+                        )
+                        self.assertFalse(spec.check_untracked)
+                    else:
+                        self.assertTrue(spec.check_untracked, hook_id)
 
-        rules_regex = by_id["rules-generator"]["files"]
-        self.assertEqual(rules_regex, r"^\.rules-source/")
-        for matching_path in (
-            ".rules-source/rules_generator.py",
-            ".rules-source/BUILD.bazel",
-            ".rules-source/requirements_lock.txt",
-            ".rules-source/base.md",
-            ".rules-source/skills/example/SKILL.md",
-        ):
-            self.assertIsNotNone(re.search(rules_regex, matching_path), matching_path)
+        # Sample path assertions for every filtered hook regex.
+        sample_matches = {
+            "go-mod-tidy": (
+                ["go.mod", "go.sum", "tools/sub/go.mod", "tools/sub/go.sum", "pkg/a.go"],
+                ["README.md", "MODULE.bazel", "go.mod.bak"],
+            ),
+            "bazel-mod-tidy": (
+                [
+                    "go.mod",
+                    "go.sum",
+                    "tools/sub/go.mod",
+                    "pkg/a.go",
+                    "MODULE.bazel",
+                    "MODULE.bazel.lock",
+                    "helm/MODULE.bazel",
+                    "helm/bazel/tools.lock.json",
+                    "helm/bazel/upstream_charts.bzl",
+                    "helm/helmfile/locks/upstream.lock.json",
+                    "package.json",
+                    "pnpm-lock.yaml",
+                    ".npmrc",
+                    ".nvmrc",
+                    ".bazelignore",
+                    ".rules-source/requirements_lock.txt",
+                    "third_party/java/maven_install.json",
+                    "rules/playwright/extensions.bzl",
+                    "third_party/embedded_postgres/extensions.bzl",
+                    "docs/helm_docs.bzl",
+                    "docs/helm_docs.json",
+                    "validation/images/debian_curl/apt/debian.yaml",
+                    "rules/playwright/apt/ubuntu.yaml",
+                    "integration/sim/sshdockersim/ssh_server/apt/noble.yaml",
+                    "bazel/patches/foo.patch",
+                    "third_party/rules_go/go_1_27_cgo.patch",
+                ],
+                ["README.md", "docs/docs/index.md", "CONTRIBUTING.md"],
+            ),
+            "moduleaudit": (
+                ["modules/foo/foo.go", "cmd/maestro/main.go", "tools/moduleaudit/lists.go"],
+                ["README.md", "modules/foo/BUILD.bazel"],
+            ),
+            "moduleforms": (
+                ["modules/foo/foo.go", "modules/a/b/form.go", "tools/moduleforms/main.go"],
+                ["cmd/maestro/main.go", "sdk/scriptrt/rt.go", "modules/foo/BUILD.bazel"],
+            ),
+            "rules-generator": (
+                [
+                    ".rules-source/generate-rules.py",
+                    ".rules-source/rules_generator.py",
+                    ".rules-source/BUILD.bazel",
+                    ".rules-source/requirements_lock.txt",
+                    ".rules-source/base.md",
+                    ".rules-source/skills/example/SKILL.md",
+                    "AGENTS.md",
+                    "subdir/AGENTS.md",
+                    ".cursor/rules/maestro-go.mdc",
+                    ".claude/rules/maestro-go.md",
+                    ".claude/skills/upgrade-nve/SKILL.md",
+                    ".agents/skills/upgrade-nve/SKILL.md",
+                ],
+                ["README.md", ".cursor/rules/notes.txt", ".claude/rules/notes.txt"],
+            ),
+        }
+        for hook_id, (matches, non_matches) in sample_matches.items():
+            regex = str(by_id[hook_id]["files"])
+            for path in matches:
+                self.assertIsNotNone(re.search(regex, path), f"{hook_id} should match {path}")
+            for path in non_matches:
+                self.assertIsNone(re.search(regex, path), f"{hook_id} should not match {path}")
 
 
 class RunBazelHookTest(unittest.TestCase):
@@ -129,8 +225,13 @@ class RunBazelHookTest(unittest.TestCase):
         self.repo.mkdir()
         self.bin_dir = self.root / "bin"
         self.bin_dir.mkdir()
+        self.git_bin_dir = self.root / "git_bin"
+        self.git_bin_dir.mkdir()
+        real_git = shutil.which("git")
+        self.assertIsNotNone(real_git, "git must be available on PATH for tests")
+        (self.git_bin_dir / "git").symlink_to(real_git)
         self.log_file = self.root / "bazel_invocations.jsonl"
-        self.git_env = _clean_git_env()
+        self.git_env = _clean_git_env({"PATH": str(self.git_bin_dir)})
 
         self._git("init", "-q", "-b", "main")
         self._git("config", "user.name", "Test User")
@@ -175,7 +276,12 @@ class RunBazelHookTest(unittest.TestCase):
 
                 log_path = Path({str(self.log_file)!r})
                 with log_path.open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps({{"exe": {name!r}, "argv": sys.argv[1:], "cwd": os.getcwd()}}) + "\\n")
+                    fh.write(json.dumps({{
+                        "exe": {name!r},
+                        "argv": sys.argv[1:],
+                        "cwd": os.getcwd(),
+                        "env_bazel": os.environ.get("BAZEL"),
+                    }}) + "\\n")
 
                 for rel in {create_list!r}:
                     dest = Path(rel)
@@ -211,11 +317,15 @@ class RunBazelHookTest(unittest.TestCase):
         bin_dir: Path | None = None,
         extra_env: dict[str, str] | None = None,
         repo_root: Path | None = None,
+        include_git: bool = True,
     ) -> tuple[int, str, str]:
         path_dir = bin_dir if bin_dir is not None else self.bin_dir
+        path_parts = [str(path_dir)]
+        if include_git:
+            path_parts.append(str(self.git_bin_dir))
         env = _clean_git_env(
             {
-                "PATH": f"{path_dir}{os.pathsep}{os.environ.get('PATH', '')}" if str(path_dir) else "",
+                "PATH": os.pathsep.join(path_parts),
                 **(extra_env or {}),
             }
         )
@@ -226,7 +336,7 @@ class RunBazelHookTest(unittest.TestCase):
         return rc, stdout.getvalue(), stderr.getvalue()
 
     def test_format_forwards_filenames_after_double_dash(self) -> None:
-        self._install_fake_executable("bazelisk")
+        exe = self._install_fake_executable("bazelisk")
 
         rc, _out, err = self._run_main(["format", "--", "a.go", "-leading-dash.go", "--double-dash.py"])
         self.assertEqual(rc, 0, err)
@@ -235,8 +345,9 @@ class RunBazelHookTest(unittest.TestCase):
             [
                 {
                     "exe": "bazelisk",
-                    "argv": ["run", "//tools/format", "--", "a.go", "-leading-dash.go", "--double-dash.py"],
+                    "argv": ["run", "//tools/format", "--", "./a.go", "./-leading-dash.go", "./--double-dash.py"],
                     "cwd": str(self.repo.resolve()),
+                    "env_bazel": str(exe),
                 }
             ],
         )
@@ -245,6 +356,18 @@ class RunBazelHookTest(unittest.TestCase):
         rc_empty, _out, err_empty = self._run_main(["format", "--"])
         self.assertEqual(rc_empty, 0, err_empty)
         self.assertEqual(self._invocations(), [])
+
+    def test_format_prefixes_relative_paths_with_dot_slash(self) -> None:
+        self._install_fake_executable("bazelisk")
+
+        rc, _out, err = self._run_main(
+            ["format", "--", "-delete", "@file", "a.go", "./b.go", "/abs.go"],
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(
+            [call["argv"] for call in self._invocations()],
+            [["run", "//tools/format", "--", "./-delete", "./@file", "./a.go", "./b.go", "/abs.go"]],
+        )
 
     def test_bazel_executable_resolution_and_exit_propagation(self) -> None:
         # Both bazelisk and bazel present: bazelisk wins.
@@ -255,7 +378,7 @@ class RunBazelHookTest(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual([call["exe"] for call in self._invocations()], ["bazelisk"])
 
-        # Only bazel present: falls back to bazel.
+        # Only bazel present: falls back to bazel (never leaking host bazelisk).
         self._clear_invocations()
         bazel_only_dir = self.root / "bin_bazel_only"
         self._install_fake_executable("bazel", bin_dir=bazel_only_dir)
@@ -263,14 +386,14 @@ class RunBazelHookTest(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual([call["exe"] for call in self._invocations()], ["bazel"])
 
-        # Neither present: fails non-zero with install hint.
+        # Neither present: fails non-zero with install hint naming both 'bazelisk' and 'bazel'.
         self._clear_invocations()
         empty_dir = self.root / "bin_empty"
         empty_dir.mkdir()
-        rc, _out, err = self._run_main(["format", "--", "a.go"], bin_dir=empty_dir, extra_env={"PATH": str(empty_dir)})
+        rc, _out, err = self._run_main(["format", "--", "a.go"], bin_dir=empty_dir)
         self.assertNotEqual(rc, 0)
-        self.assertIn("bazelisk", err)
-        self.assertIn("bazel", err)
+        self.assertIn("'bazelisk'", err)
+        self.assertIn("'bazel'", err)
         self.assertEqual(self._invocations(), [])
 
         # Non-zero exit code from Bazel is propagated without masking (even on untracked-checked hooks).
@@ -280,8 +403,46 @@ class RunBazelHookTest(unittest.TestCase):
         rc, _out, _err = self._run_main(["gazelle"], bin_dir=failing_dir)
         self.assertEqual(rc, 42)
 
+    def test_child_env_sets_bazel_and_git_paths_are_repo_relative(self) -> None:
+        # 1. BAZEL env var points to resolved bazelisk or bazel binary.
+        both_dir = self.root / "bin_env_both"
+        bazelisk_path = self._install_fake_executable("bazelisk", bin_dir=both_dir)
+        self._install_fake_executable("bazel", bin_dir=both_dir)
+        rc, _out, err = self._run_main(["go-mod-tidy", "--", "go.mod"], bin_dir=both_dir)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self._invocations()[0]["env_bazel"], str(bazelisk_path))
+
+        self._clear_invocations()
+        bazel_only_dir = self.root / "bin_env_bazel"
+        bazel_path = self._install_fake_executable("bazel", bin_dir=bazel_only_dir)
+        rc, _out, err = self._run_main(["go-mod-tidy", "--", "go.mod"], bin_dir=bazel_only_dir)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self._invocations()[0]["env_bazel"], str(bazel_path))
+
+        # 2. Subdirectory cwd + diff.relative=true still resolves repo-relative paths for diff & ls-files.
+        self._write_repo_file("sub/keep.txt", "keep\n")
+        self._write_repo_file("pkg/deleted.go", "package pkg\n")
+        self._write_repo_file("pkg/newpkg/foo.go", "package newpkg\n")
+        self._git("add", ".")
+        self._git("commit", "-qm", "initial")
+        self._git("config", "diff.relative", "true")
+
+        subdir = self.repo / "sub"
+        self._git("rm", "-q", "pkg/deleted.go")
+        self._clear_invocations()
+        rc_del, _out, err_del = self._run_main(["go-mod-tidy", "--"], bin_dir=both_dir, repo_root=subdir)
+        self.assertEqual(rc_del, 0, err_del)
+        self.assertEqual(len(self._invocations()), 1)
+        self._git("reset", "-q", "--hard", "HEAD")
+
+        self._write_repo_file("pkg/newpkg/BUILD.bazel", "# untracked\n")
+        self._clear_invocations()
+        rc_ls, _out, err_ls = self._run_main(["gazelle"], bin_dir=both_dir, repo_root=subdir)
+        self.assertEqual(rc_ls, 1)
+        self.assertIn("pkg/newpkg/BUILD.bazel", err_ls)
+
     def test_gazelle_untracked_detection_first_and_retry(self) -> None:
-        # Commit an initial file whose name starts with "?? " so a staged rename exercises -z pair parsing.
+        # Commit an initial file whose name starts with "?? " so a staged rename never confuses untracked listing.
         self._write_repo_file("?? rename-source.txt", "original\n")
         self._write_repo_file("go.mod", "module example.com/test\n")
         self._git("add", ".")
@@ -327,46 +488,79 @@ class RunBazelHookTest(unittest.TestCase):
         self._git("add", ".")
         self._git("commit", "-qm", "initial")
 
-        # Pre-existing unrelated untracked files, including non-owned files in rules directories.
+        # rules-generator delegates sync/untracked checks to --check --allow-staged without helper-side scanning.
         self._write_repo_file("notes.tmp", "scratch\n")
-        self._write_repo_file(".cursor/rules/not-a-rule.txt", "scratch\n")
-        self._write_repo_file(".claude/rules/not-a-rule.txt", "scratch\n")
+        self._install_fake_executable("bazelisk", exit_code=1)
+        rc_fail, _out, _err = self._run_main(["rules-generator", "--", ".rules-source/new_rule.md"])
+        self.assertEqual(rc_fail, 1)
+        self.assertEqual(
+            [call["argv"] for call in self._invocations()],
+            [["run", "//.rules-source:generate-rules", "--", "--check", "--allow-staged"]],
+        )
 
-        self._write_repo_file(".rules-source/new_rule.md", "# Rule\n")
-        self._git("add", ".rules-source/new_rule.md")
+        self._clear_invocations()
+        self._install_fake_executable("bazelisk", exit_code=0)
+        rc_ok, _out, err_ok = self._run_main(["rules-generator", "--", "AGENTS.md"])
+        self.assertEqual(rc_ok, 0, err_ok)
+        self.assertEqual(
+            [call["argv"] for call in self._invocations()],
+            [["run", "//.rules-source:generate-rules", "--", "--check", "--allow-staged"]],
+        )
 
-        owned_outputs = [
-            "AGENTS.md",
-            ".cursor/rules/new_rule.mdc",
-            ".claude/rules/new_rule.md",
-            ".claude/skills/my-skill/SKILL.md",
-            ".agents/skills/my-skill/SKILL.md",
-        ]
+    def test_scoped_untracked_outputs_and_build_precedence(self) -> None:
+        self._write_repo_file("go.mod", "module example.com/test\n")
+        self._write_repo_file("MODULE.bazel", 'module(name = "test")\n')
+        self._write_repo_file("pkg/with_bazel/a.go", "package with_bazel\n")
+        self._write_repo_file("pkg/with_bazel/BUILD.bazel", "# tracked\n")
+        self._write_repo_file("pkg/no_bazel/a.go", "package no_bazel\n")
+        self._git("add", ".")
+        self._git("commit", "-qm", "initial")
 
-        # First attempt creates all five owned outputs.
-        self._install_fake_executable("bazelisk", create_files=owned_outputs)
-        rc1, _out1, err1 = self._run_main(["rules-generator", "--", ".rules-source/new_rule.md"])
-        self.assertEqual(rc1, 1)
-        self.assertIn("git add", err1)
-        for path in owned_outputs:
-            self.assertIn(path, err1)
-        self.assertNotIn("notes.tmp", err1)
-        self.assertNotIn("not-a-rule.txt", err1)
+        # 1. Concurrent unrelated untracked file created during hook run must not false-fail.
+        self._install_fake_executable("bazelisk", create_files=["concurrent_notes.txt"])
+        rc_concurrent, _out, err_concurrent = self._run_main(["gazelle"])
+        self.assertEqual(rc_concurrent, 0, err_concurrent)
+        (self.repo / "concurrent_notes.txt").unlink()
 
-        # Retry attempt without staging generated outputs still fails.
+        # 2. Untracked BUILD next to an already-tracked BUILD.bazel is ignored; untracked BUILD without BUILD.bazel fails.
+        self._write_repo_file("pkg/with_bazel/BUILD", "# unrelated BUILD\n")
         self._install_fake_executable("bazelisk", create_files=[])
-        rc2, _out2, err2 = self._run_main(["rules-generator", "--", ".rules-source/new_rule.md"])
-        self.assertEqual(rc2, 1)
-        self.assertIn("git add", err2)
-        for path in owned_outputs:
-            self.assertIn(path, err2)
-        self.assertNotIn("notes.tmp", err2)
-        self.assertNotIn("not-a-rule.txt", err2)
+        rc_with_bazel, _out, err_with_bazel = self._run_main(["gazelle"])
+        self.assertEqual(rc_with_bazel, 0, err_with_bazel)
 
-        # Stage all generated outputs: hook passes while ignoring unrelated untracked files.
-        self._git("add", *owned_outputs)
-        rc3, _out3, err3 = self._run_main(["rules-generator", "--", ".rules-source/new_rule.md"])
-        self.assertEqual(rc3, 0, err3)
+        self._write_repo_file("pkg/no_bazel/BUILD", "# generated BUILD\n")
+        rc_no_bazel, _out, err_no_bazel = self._run_main(["gazelle"])
+        self.assertEqual(rc_no_bazel, 1)
+        self.assertIn("pkg/no_bazel/BUILD", err_no_bazel)
+        self.assertNotIn("pkg/with_bazel/BUILD", err_with_bazel)
+        (self.repo / "pkg/no_bazel/BUILD").unlink()
+
+        # 3. Scoped untracked generated outputs for go-mod-tidy, bazel-mod-tidy, moduleaudit, and moduleforms.
+        cases = [
+            ("go-mod-tidy", "go.mod", "go.sum"),
+            ("bazel-mod-tidy", "MODULE.bazel", "MODULE.bazel.lock"),
+            ("moduleaudit", "modules/foo/foo.go", "modules/all/modules_generated.go"),
+            ("moduleforms", "modules/foo/foo.go", "modules/foo/form_generated.go"),
+        ]
+        for hook_id, trigger_file, generated_output in cases:
+            # First attempt creates the generated output -> fails.
+            self._install_fake_executable("bazelisk", create_files=[generated_output, "editor_tmp.txt"])
+            rc1, _out1, err1 = self._run_main([hook_id, "--", trigger_file])
+            self.assertEqual(rc1, 1, hook_id)
+            self.assertIn(generated_output, err1, hook_id)
+            self.assertNotIn("editor_tmp.txt", err1, hook_id)
+
+            # Retry without staging still fails.
+            self._install_fake_executable("bazelisk", create_files=[])
+            rc2, _out2, err2 = self._run_main([hook_id, "--", trigger_file])
+            self.assertEqual(rc2, 1, hook_id)
+            self.assertIn(generated_output, err2, hook_id)
+
+            # Staging the generated output makes the hook pass.
+            self._git("add", generated_output)
+            rc3, _out3, err3 = self._run_main([hook_id, "--", trigger_file])
+            self.assertEqual(rc3, 0, f"{hook_id}: {err3}")
+            (self.repo / "editor_tmp.txt").unlink()
 
     def test_deletion_only_triggering_staged_and_ref_range(self) -> None:
         self._install_fake_executable("bazelisk")
@@ -375,17 +569,27 @@ class RunBazelHookTest(unittest.TestCase):
         self._write_repo_file("go.mod", "module example.com/test\n")
         self._write_repo_file("MODULE.bazel", 'module(name = "test")\n')
         self._write_repo_file("pkg/deleted.go", "package pkg\n")
+        self._write_repo_file("modules/demo/demo.go", "package demo\n")
         self._write_repo_file(".rules-source/old.md", "# old\n")
         self._write_repo_file(".rules-source/moved.md", "# moved\n")
+        self._write_repo_file(".cursor/rules/old.mdc", "# generated\n")
         self._git("add", ".")
         self._git("commit", "-qm", "initial")
         base_sha = self._git("rev-parse", "HEAD").strip()
+
+        all_filtered = ("go-mod-tidy", "bazel-mod-tidy", "moduleaudit", "moduleforms", "rules-generator")
 
         # 1. Passing filenames runs Bazel immediately without forwarding filenames.
         for hook_id, filename, expected_args in (
             ("go-mod-tidy", "pkg/deleted.go", ["run", "@rules_go//go", "--", "mod", "tidy"]),
             ("bazel-mod-tidy", "MODULE.bazel", ["mod", "tidy"]),
-            ("rules-generator", ".rules-source/old.md", ["run", "//.rules-source:generate-rules"]),
+            ("moduleaudit", "pkg/deleted.go", ["run", "//tools/moduleaudit"]),
+            ("moduleforms", "modules/demo/demo.go", ["run", "//tools/moduleforms"]),
+            (
+                "rules-generator",
+                ".rules-source/old.md",
+                ["run", "//.rules-source:generate-rules", "--", "--check", "--allow-staged"],
+            ),
         ):
             self._clear_invocations()
             rc, _out, err = self._run_main([hook_id, "--", filename])
@@ -394,41 +598,74 @@ class RunBazelHookTest(unittest.TestCase):
 
         # 2. Zero filenames with staged deletion of unrelated file: none of the filtered hooks run.
         self._git("rm", "-q", "README.md")
-        for hook_id in ("go-mod-tidy", "bazel-mod-tidy", "rules-generator"):
+        for hook_id in all_filtered:
             self._clear_invocations()
             rc, _out, err = self._run_main([hook_id, "--"])
             self.assertEqual(rc, 0, f"{hook_id}: {err}")
             self.assertEqual(self._invocations(), [], hook_id)
         self._git("reset", "-q", "--hard", "HEAD")
 
-        # 3. Zero filenames with staged deletion of a .go file: go-mod-tidy and bazel-mod-tidy run, rules-generator skips.
+        # 3. Zero filenames with staged deletion of pkg/deleted.go: go-mod-tidy, bazel-mod-tidy, moduleaudit run.
         self._git("rm", "-q", "pkg/deleted.go")
-        for hook_id, should_run in (("go-mod-tidy", True), ("bazel-mod-tidy", True), ("rules-generator", False)):
+        for hook_id, should_run in (
+            ("go-mod-tidy", True),
+            ("bazel-mod-tidy", True),
+            ("moduleaudit", True),
+            ("moduleforms", False),
+            ("rules-generator", False),
+        ):
             self._clear_invocations()
             rc, _out, err = self._run_main([hook_id, "--"])
             self.assertEqual(rc, 0, f"{hook_id}: {err}")
             self.assertEqual(bool(self._invocations()), should_run, hook_id)
         self._git("reset", "-q", "--hard", "HEAD")
 
-        # 4. Zero filenames with staged deletion of MODULE.bazel: only bazel-mod-tidy runs.
+        # 4. Zero filenames with staged deletion of modules/demo/demo.go: moduleforms runs too.
+        self._git("rm", "-q", "modules/demo/demo.go")
+        for hook_id, should_run in (
+            ("go-mod-tidy", True),
+            ("bazel-mod-tidy", True),
+            ("moduleaudit", True),
+            ("moduleforms", True),
+            ("rules-generator", False),
+        ):
+            self._clear_invocations()
+            rc, _out, err = self._run_main([hook_id, "--"])
+            self.assertEqual(rc, 0, f"{hook_id}: {err}")
+            self.assertEqual(bool(self._invocations()), should_run, hook_id)
+        self._git("reset", "-q", "--hard", "HEAD")
+
+        # 5. Zero filenames with staged deletion of MODULE.bazel: only bazel-mod-tidy runs.
         self._git("rm", "-q", "MODULE.bazel")
-        for hook_id, should_run in (("go-mod-tidy", False), ("bazel-mod-tidy", True), ("rules-generator", False)):
+        for hook_id, should_run in (
+            ("go-mod-tidy", False),
+            ("bazel-mod-tidy", True),
+            ("moduleaudit", False),
+            ("moduleforms", False),
+            ("rules-generator", False),
+        ):
             self._clear_invocations()
             rc, _out, err = self._run_main([hook_id, "--"])
             self.assertEqual(rc, 0, f"{hook_id}: {err}")
             self.assertEqual(bool(self._invocations()), should_run, hook_id)
         self._git("reset", "-q", "--hard", "HEAD")
 
-        # 5. Zero filenames with staged deletion of .rules-source/old.md: only rules-generator runs.
-        self._git("rm", "-q", ".rules-source/old.md")
-        for hook_id, should_run in (("go-mod-tidy", False), ("bazel-mod-tidy", False), ("rules-generator", True)):
+        # 6. Zero filenames with staged deletion of .cursor/rules/old.mdc: only rules-generator runs.
+        self._git("rm", "-q", ".cursor/rules/old.mdc")
+        for hook_id, should_run in (
+            ("go-mod-tidy", False),
+            ("bazel-mod-tidy", False),
+            ("moduleaudit", False),
+            ("moduleforms", False),
+            ("rules-generator", True),
+        ):
             self._clear_invocations()
             rc, _out, err = self._run_main([hook_id, "--"])
             self.assertEqual(rc, 0, f"{hook_id}: {err}")
             self.assertEqual(bool(self._invocations()), should_run, hook_id)
         self._git("reset", "-q", "--hard", "HEAD")
 
-        # 6. Staged move OUT of .rules-source/ (rename detection must not mask the deletion).
+        # 7. Staged move OUT of .rules-source/ (rename detection must not mask the deletion).
         self._git("mv", ".rules-source/moved.md", "docs-moved.md")
         self._clear_invocations()
         rc, _out, err = self._run_main(["rules-generator", "--"])
@@ -436,7 +673,7 @@ class RunBazelHookTest(unittest.TestCase):
         self.assertEqual(len(self._invocations()), 1)
         self._git("reset", "-q", "--hard", "HEAD")
 
-        # 7. Ref-range deletions via PRE_COMMIT_FROM_REF / PRE_COMMIT_TO_REF (normal merge-base "...").
+        # 8. Ref-range deletions via PRE_COMMIT_FROM_REF / PRE_COMMIT_TO_REF (normal merge-base "...").
         self._git("rm", "-q", ".rules-source/old.md")
         self._git("commit", "-qm", "delete rule")
         del_rule_sha = self._git("rev-parse", "HEAD").strip()
@@ -457,7 +694,7 @@ class RunBazelHookTest(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(self._invocations(), [])
 
-        # 8. Ref-range deletions with NO merge base (orphan branch triggers ".." fallback).
+        # 9. Ref-range deletions with NO merge base (orphan branch triggers ".." fallback).
         self._git("checkout", "-q", "--orphan", "orphan-branch")
         self._git("rm", "-rf", "-q", ".")
         self._write_repo_file("README.md", "orphan\n")
@@ -473,7 +710,7 @@ class RunBazelHookTest(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(len(self._invocations()), 1)
 
-        # 9. Fail closed if git exits non-zero (invalid ref range or non-git directory).
+        # 10. Fail closed if git exits non-zero (invalid ref range or non-git directory).
         self._clear_invocations()
         rc, _out, err = self._run_main(
             ["rules-generator", "--"],
@@ -488,6 +725,30 @@ class RunBazelHookTest(unittest.TestCase):
         rc, _out, err = self._run_main(["rules-generator", "--"], repo_root=non_git_dir)
         self.assertNotEqual(rc, 0)
         self.assertEqual(self._invocations(), [])
+
+    def test_error_paths_git_ls_files_and_bazel_oserror(self) -> None:
+        # 1. git ls-files failure fails closed on untracked-checked hooks.
+        bad_git_dir = self.root / "bin_bad_git"
+        bad_git_dir.mkdir()
+        self._install_fake_executable("bazelisk", bin_dir=bad_git_dir)
+        fake_git = bad_git_dir / "git"
+        fake_git.write_text("#!/bin/sh\necho 'simulated ls-files error' >&2\nexit 128\n", encoding="utf-8")
+        fake_git.chmod(fake_git.stat().st_mode | stat.S_IXUSR)
+
+        rc_git, _out, err_git = self._run_main(["gazelle"], bin_dir=bad_git_dir, include_git=False)
+        self.assertEqual(rc_git, 1)
+        self.assertIn("git ls-files failed", err_git)
+
+        # 2. OSError launching Bazel fails closed with an error message.
+        bad_bazel_dir = self.root / "bin_bad_bazel"
+        bad_bazel_dir.mkdir()
+        broken_bazelisk = bad_bazel_dir / "bazelisk"
+        broken_bazelisk.write_text("#!/nonexistent/interpreter/for/test\n", encoding="utf-8")
+        broken_bazelisk.chmod(broken_bazelisk.stat().st_mode | stat.S_IXUSR)
+
+        rc_os, _out, err_os = self._run_main(["format", "--", "a.go"], bin_dir=bad_bazel_dir)
+        self.assertEqual(rc_os, 1)
+        self.assertIn("failed to execute", err_os)
 
 
 if __name__ == "__main__":

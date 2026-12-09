@@ -86,6 +86,11 @@ def is_git_repository(repo_root: Path) -> bool:
     return result.returncode == 0 and result.stdout.strip() == "true"
 
 
+def is_allowed_staged_status(status: str) -> bool:
+    """Return whether a porcelain status reflects a clean index-only staged change."""
+    return len(status) == 2 and status[0] in {"A", "M", "R", "C"} and status[1] == " "
+
+
 def git_status_by_path(repo_root: Path, paths: Iterable[Path]) -> Dict[Path, str]:
     """Return git porcelain status for the provided paths."""
     unique_paths = sorted({path for path in paths}, key=lambda path: path.relative_to(repo_root).as_posix())
@@ -94,34 +99,50 @@ def git_status_by_path(repo_root: Path, paths: Iterable[Path]) -> Dict[Path, str
 
     relative_paths = [path.relative_to(repo_root).as_posix() for path in unique_paths]
     result = subprocess.run(
-        ["git", "status", "--porcelain=v1", "--untracked-files=all", "--", *relative_paths],
+        ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", *relative_paths],
         cwd=repo_root,
         capture_output=True,
-        text=True,
         check=False,
     )
     if result.returncode != 0:
-        raise ValueError(result.stderr.strip() or "failed to read git status for generated outputs")
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(detail or "failed to read git status for generated outputs")
 
     statuses: Dict[Path, str] = {}
-    for line in result.stdout.splitlines():
-        if not line:
+    tokens = result.stdout.split(b"\0")
+    index = 0
+    while index < len(tokens):
+        entry = tokens[index]
+        index += 1
+        if len(entry) < 4:
             continue
-        status = line[:2]
-        path_text = line[3:]
-        if " -> " in path_text:
-            path_text = path_text.split(" -> ", 1)[1]
-        statuses[repo_root / path_text] = status
+        status = entry[:2].decode("utf-8", errors="replace")
+        path = repo_root / os.fsdecode(entry[3:])
+        if "R" in status or "C" in status:
+            # Porcelain -z emits the source path as the next NUL-delimited token.
+            index += 1
+        existing = statuses.get(path)
+        if existing is None or status == "??" or (existing != "??" and not is_allowed_staged_status(status)):
+            statuses[path] = status
     return statuses
 
 
-def collect_sync_issues(repo_root: Path, expected_outputs: Sequence[GeneratedOutput]) -> List[str]:
-    """Collect missing, modified, untracked, and stale output issues."""
+def collect_sync_issues(
+    repo_root: Path,
+    expected_outputs: Sequence[GeneratedOutput],
+    *,
+    allow_staged: bool = False,
+) -> List[str]:
+    """Collect missing, modified, untracked, symlinked, and stale output issues."""
     expected_by_path = {output.path: output for output in expected_outputs}
     status_by_path = git_status_by_path(repo_root, expected_by_path)
     issues: List[str] = []
 
     for output in sorted(expected_outputs, key=lambda generated: generated.relative_path):
+        if output.path.is_symlink():
+            issues.append(f"symlinked generated output: {output.relative_path}")
+            continue
+
         if not output.path.exists():
             issues.append(f"missing generated output: {output.relative_path}")
             continue
@@ -134,7 +155,7 @@ def collect_sync_issues(repo_root: Path, expected_outputs: Sequence[GeneratedOut
         status = status_by_path.get(output.path)
         if status == "??":
             issues.append(f"untracked generated output: {output.relative_path}")
-        elif status and content_matches:
+        elif status and content_matches and not (allow_staged and is_allowed_staged_status(status)):
             issues.append(f"modified generated output: {output.relative_path}")
 
     for stale_path in stale_generated_outputs(repo_root, expected_outputs):
@@ -143,11 +164,17 @@ def collect_sync_issues(repo_root: Path, expected_outputs: Sequence[GeneratedOut
     return issues
 
 
-def check_generated_outputs(repo_root: Path, expected_outputs: Sequence[GeneratedOutput]):
+def check_generated_outputs(
+    repo_root: Path,
+    expected_outputs: Sequence[GeneratedOutput],
+    *,
+    allow_staged: bool = False,
+):
     """Validate that generator-owned outputs are up to date and tracked."""
-    issues = collect_sync_issues(repo_root, expected_outputs)
+    issues = collect_sync_issues(repo_root, expected_outputs, allow_staged=allow_staged)
     if not issues:
         return
 
     issue_list = "\n".join(f"- {issue}" for issue in issues)
-    raise ValueError(f"Generated rule outputs are out of sync:\n{issue_list}")
+    hint = "\nRun 'bazelisk run //.rules-source:generate-rules' and stage the updated files." if allow_staged else ""
+    raise ValueError(f"Generated rule outputs are out of sync:\n{issue_list}{hint}")

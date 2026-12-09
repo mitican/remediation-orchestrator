@@ -142,6 +142,26 @@ Some integration tests need Docker or external services. State which checks you
 ran and which you could not run. GitHub CI runs on NVIDIA-managed runners through
 `copy-pr-bot`, as described below. Contributors do not need runner credentials.
 
+### Pre-commit hooks
+
+Install `pre-commit` and run `pre-commit install` in this checkout to enable the
+local hooks defined in `.pre-commit-config.yaml`:
+
+- `guardwords`: scans staged changes with the Guardwords policy when configured
+- `go-mod-tidy` and `bazel-mod-tidy`: tidy Go and Bazel module files
+- `moduleaudit` and `moduleforms`: update generated module registration and form files
+- `gazelle`: updates `BUILD.bazel` files
+- `format`: formats staged files through `//tools/format`
+- `rules-generator`: verifies generated agent rules are in sync with `.rules-source/`
+
+The Bazel hooks require `bazelisk` or `bazel` on `PATH` (preferring `bazelisk`).
+Shell aliases are not visible to `pre-commit`. Skip individual hooks when needed
+with `SKIP`:
+
+```sh
+SKIP=gazelle,format git commit -s -S -m "docs: clarify setup"
+```
+
 ## Pull request process
 
 1. Make the change on a branch in your fork. Keep unrelated work in separate PRs.
