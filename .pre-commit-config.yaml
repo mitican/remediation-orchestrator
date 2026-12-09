@@ -11,30 +11,39 @@ repos:
         pass_filenames: false
         always_run: true
         verbose: true
-      - id: gazelle
-        name: gazelle (update BUILD files)
-        entry: bazel run //tools/gazelle
-        language: system
-        pass_filenames: false
-      - id: format
-        name: format
-        entry: bazel run //tools/format
-        language: system
-      - id: bazel-mod-tidy
-        name: bazel mod tidy
-        entry: bazel mod tidy
-        language: system
-        pass_filenames: false
-        files: ^(go\.mod|go\.sum|.*\.go|MODULE\.bazel)$
       - id: go-mod-tidy
         name: go mod tidy
-        entry: bazel run @rules_go//go -- mod tidy
+        entry: python3 -I tools/pre_commit/run_bazel_hook.py go-mod-tidy --
+        language: system
+        pass_filenames: true
+        always_run: true
+        require_serial: true
+        files: ^(go\.mod|go\.sum|.*\.go)$
+      - id: bazel-mod-tidy
+        name: bazel mod tidy
+        entry: python3 -I tools/pre_commit/run_bazel_hook.py bazel-mod-tidy --
+        language: system
+        pass_filenames: true
+        always_run: true
+        require_serial: true
+        files: ^(go\.mod|go\.sum|.*\.go|MODULE\.bazel)$
+      - id: gazelle
+        name: gazelle (update BUILD files)
+        entry: python3 -I tools/pre_commit/run_bazel_hook.py gazelle
         language: system
         pass_filenames: false
-        files: ^(go\.mod|go\.sum|.*\.go)$
+        always_run: true
+      - id: format
+        name: format
+        entry: python3 -I tools/pre_commit/run_bazel_hook.py format --
+        language: system
+        pass_filenames: true
+        require_serial: true
       - id: rules-generator
         name: generate agent rules from .rules-source
-        entry: bazel run //.rules-source:generate-rules
+        entry: python3 -I tools/pre_commit/run_bazel_hook.py rules-generator --
         language: system
-        pass_filenames: false
-        files: ^\.rules-source/(.*\.md|skills/.*)$
+        pass_filenames: true
+        always_run: true
+        require_serial: true
+        files: ^\.rules-source/

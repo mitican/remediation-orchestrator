@@ -158,6 +158,7 @@ exports_files([
     ".github/sla.toml",
     ".github/workflows/release.yml",
     ".nvmrc",
+    ".pre-commit-config.yaml",
     "CONTRIBUTING.md",
     "LICENSE",
     "MODULE.bazel",
