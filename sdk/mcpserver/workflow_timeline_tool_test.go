@@ -127,6 +127,7 @@ func TestHandleWorkflowTimeline(t *testing.T) {
 		{name: "missing workflow_id", params: WorkflowTimelineParams{}, wantErr: "workflow_id is required"},
 		{name: "unknown event type", params: WorkflowTimelineParams{WorkflowID: "wf-1", EventTypes: []string{"Print"}}, wantErr: `unknown event type "Print"`},
 		{name: "limit above range", params: WorkflowTimelineParams{WorkflowID: "wf-1", Limit: intPtr(1001)}, wantErr: "limit must be from 1 to 1000"},
+		{name: "prints_only with event_types", params: WorkflowTimelineParams{WorkflowID: "wf-1", PrintsOnly: true, EventTypes: []string{"ActivityStart"}}, wantErr: "use prints_only or event_types, not both"},
 		{name: "negative offset", params: WorkflowTimelineParams{WorkflowID: "wf-1", Offset: intPtr(-1)}, wantErr: "offset must be 0 or more"},
 	}
 
@@ -161,6 +162,35 @@ func TestHandleWorkflowTimeline(t *testing.T) {
 				t.Errorf("result =\n%+v\nwant\n%+v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestHandleWorkflowTimeline_PrintsOnly(t *testing.T) {
+	analyzer := &mockWorkflowAnalyzer{t: t, build: func(t *testing.T) *scriptworkflow.AnalysisLog {
+		al := buildTimelineLog(t, 0)
+		for i, message := range []string{"draining pool0-01132", "drain done"} {
+			call := scriptworkflow.NewFunctionCallEvent("print", []any{message}, nil, "")
+			al.AppendTypedEvent(call)
+			start := scriptworkflow.NewActivityStartEvent(printActivityType, []any{map[string]any{"Message": message}})
+			start.SetTiming(&scriptworkflow.TemporalTimingInfo{Timestamp: timelineStart.Add(time.Duration(10+i) * time.Minute)})
+			al.AppendTypedEvent(start)
+			complete := scriptworkflow.NewActivityCompleteEvent(printActivityType, map[string]any{"Message": message})
+			complete.Details.ActivityStartSequenceID = start.GetSequenceID()
+			al.AppendTypedEvent(complete)
+		}
+		return al
+	}}
+	res, _, err := handleWorkflowTimeline(analyzer)(context.Background(), nil, &WorkflowTimelineParams{WorkflowID: "wf-1", PrintsOnly: true})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got := decodeWorkflowTimelineResult(t, res)
+	want := []WorkflowTimelineEvent{
+		{SequenceID: 7, Type: "ActivityStart", Timestamp: timelineAt(10), Name: printActivityType, Message: "draining pool0-01132"},
+		{SequenceID: 10, Type: "ActivityStart", Timestamp: timelineAt(11), Name: printActivityType, Message: "drain done"},
+	}
+	if got.TotalEvents != 2 || got.More || !reflect.DeepEqual(got.Events, want) {
+		t.Errorf("total_events=%d, more=%v, events =\n%+v\nwant\n%+v", got.TotalEvents, got.More, got.Events, want)
 	}
 }
 

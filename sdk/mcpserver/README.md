@@ -153,6 +153,7 @@ Get the timeline of one workflow run in execution order: function calls, activit
 | `workflow_id`     | string   | Workflow ID. **Required.**                                               | —          |
 | `run_id`          | string   | Run ID.                                                                  | latest run |
 | `event_types`     | string[] | Return only these event types (see below).                               | all types  |
+| `prints_only`     | boolean  | Return only the `print()` calls of the script. Do not use with `event_types`. | false |
 | `include_details` | boolean  | Include the arguments, results and other details of each event.          | false      |
 | `limit`           | integer  | Number of events to return, from 1 to 1000.                              | 100        |
 | `offset`          | integer  | Number of events to skip.                                                | 0          |
@@ -163,9 +164,11 @@ The event types are `FunctionCall`, `FunctionReturn`, `FunctionError`, `Activity
 
 - **Workflow metadata:** `workflow_id`, `run_id`, `workflow_type`, `status`, `start_time`, `close_time`, `script_id`, `script_name`.
 - **total_events:** The number of events that match `event_types`.
-- **events:** One page of events. Each event has `sequence_id`, `type`, `timestamp`, `name` (function, activity or child workflow type) and, when they apply, `error`, `start_sequence_id` (the event that started this one), `child_workflow_id` and `child_run_id`. `details` is present only when `include_details` is true.
+- **events:** One page of events. Each event has `sequence_id`, `type`, `timestamp`, `name` (function, activity or child workflow type) and, when they apply, `message` (the text of a `print()` call), `error`, `start_sequence_id` (the event that started this one), `child_workflow_id` and `child_run_id`. `details` is present only when `include_details` is true.
 - **more:** `true` when more events match after this page.
 - **next_offset:** The `offset` for the next page. It is present only when `more` is `true`.
+
+A `print()` call in a script runs the `builtins/print` activity. Its `ActivityStart` event has the printed text in `message`. With `prints_only`, the tool returns only these events, so `total_events` is the number of `print()` calls in the run.
 
 The events of one response are at most 256 KB. A page ends before an event that does not fit, so it can hold fewer than `limit` events. A single event that is larger than 256 KB is returned alone. Each call replays the run again, so a large run takes time on each page.
 

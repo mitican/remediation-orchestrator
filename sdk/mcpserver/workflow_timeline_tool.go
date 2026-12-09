@@ -25,17 +25,19 @@ const (
 	workflowTimelineDefaultLimit  = 100
 	workflowTimelineMaxLimit      = 1000
 	workflowTimelineMaxEventBytes = 256 * 1024
+	printActivityType             = "builtins/print"
 )
 
 var workflowTimelineTool = &mcp.Tool{
 	Name:        "workflow_timeline",
-	Description: "Get the timeline of one workflow run: function calls, activities, child workflows and errors, in execution order. Use the workflow_id and run_id of a node_status event. Request: workflow_id (required), run_id (optional, default: latest run), event_types (optional filter: FunctionCall, FunctionReturn, FunctionError, ActivityStart, ActivityComplete, ActivityFail, ChildWorkflowStart, ChildWorkflowComplete, ChildWorkflowFail, OnFailureHandlerStarted), include_details (default false: no arguments or results), limit (1 to 1000, default 100), offset (default 0). Response: workflow metadata, total_events, events, more, next_offset. The events of one response are at most 256 KB. When more is true, send next_offset as offset to get the next events.",
+	Description: "Get the timeline of one workflow run: function calls, activities, child workflows and errors, in execution order. Use the workflow_id and run_id of a node_status event. Request: workflow_id (required), run_id (optional, default: latest run), event_types (optional filter: FunctionCall, FunctionReturn, FunctionError, ActivityStart, ActivityComplete, ActivityFail, ChildWorkflowStart, ChildWorkflowComplete, ChildWorkflowFail, OnFailureHandlerStarted), prints_only (default false: true returns only the print() messages of the script), include_details (default false: no arguments or results), limit (1 to 1000, default 100), offset (default 0). Response: workflow metadata, total_events, events, more, next_offset. The events of one response are at most 256 KB. When more is true, send next_offset as offset to get the next events.",
 }
 
 type WorkflowTimelineParams struct {
 	WorkflowID     string   `json:"workflow_id" jsonschema:"Workflow ID, for example from a node_status event. Required."`
 	RunID          string   `json:"run_id,omitempty" jsonschema:"Run ID. Default: the latest run of the workflow."`
 	EventTypes     []string `json:"event_types,omitempty" jsonschema:"Return only these event types. Default: all event types."`
+	PrintsOnly     bool     `json:"prints_only,omitempty" jsonschema:"Return only the print() calls of the script, each with its message. Do not use with event_types. Default false."`
 	IncludeDetails bool     `json:"include_details,omitempty" jsonschema:"Include the arguments, results and other details of each event. Default false."`
 	Limit          *int     `json:"limit,omitempty" jsonschema:"Number of events to return, from 1 to 1000. Default 100."`
 	Offset         *int     `json:"offset,omitempty" jsonschema:"Number of events to skip. Default 0."`
@@ -49,6 +51,7 @@ type WorkflowTimelineEvent struct {
 	Type            string          `json:"type"`
 	Timestamp       *time.Time      `json:"timestamp,omitempty"`
 	Name            string          `json:"name,omitempty"`
+	Message         string          `json:"message,omitempty"`
 	Error           string          `json:"error,omitempty"`
 	StartSequenceID int             `json:"start_sequence_id,omitempty"`
 	ChildWorkflowID string          `json:"child_workflow_id,omitempty"`
@@ -83,15 +86,16 @@ type analysisEventJSON struct {
 }
 
 type analysisEventDetailsJSON struct {
-	FunctionName                 string `json:"functionName"`
-	ActivityType                 string `json:"activityType"`
-	WorkflowType                 string `json:"workflowType"`
-	WorkflowID                   string `json:"workflowId"`
-	RunID                        string `json:"runId"`
-	Error                        string `json:"error"`
-	FunctionCallSequenceID       int    `json:"functionCallSequenceID"`
-	ActivityStartSequenceID      int    `json:"activityStartSequenceID"`
-	ChildWorkflowStartSequenceID int    `json:"childWorkflowStartSequenceID"`
+	FunctionName                 string            `json:"functionName"`
+	ActivityType                 string            `json:"activityType"`
+	Args                         []json.RawMessage `json:"args"`
+	WorkflowType                 string            `json:"workflowType"`
+	WorkflowID                   string            `json:"workflowId"`
+	RunID                        string            `json:"runId"`
+	Error                        string            `json:"error"`
+	FunctionCallSequenceID       int               `json:"functionCallSequenceID"`
+	ActivityStartSequenceID      int               `json:"activityStartSequenceID"`
+	ChildWorkflowStartSequenceID int               `json:"childWorkflowStartSequenceID"`
 }
 
 var workflowTimelineEventTypes = []string{
@@ -114,6 +118,9 @@ func handleWorkflowTimeline(analyzer workflowAnalyzer) func(context.Context, *mc
 	return func(ctx context.Context, req *mcp.CallToolRequest, params *WorkflowTimelineParams) (*mcp.CallToolResult, any, error) {
 		if params.WorkflowID == "" {
 			return nil, nil, errors.New("workflow_id is required")
+		}
+		if params.PrintsOnly && len(params.EventTypes) > 0 {
+			return nil, nil, errors.New("use prints_only or event_types, not both")
 		}
 		for _, eventType := range params.EventTypes {
 			if !slices.Contains(workflowTimelineEventTypes, eventType) {
@@ -167,6 +174,9 @@ func handleWorkflowTimeline(analyzer workflowAnalyzer) func(context.Context, *mc
 			if len(params.EventTypes) > 0 && !slices.Contains(params.EventTypes, event.Type) {
 				return nil
 			}
+			if params.PrintsOnly && !isPrintEvent(event) {
+				return nil
+			}
 			index := out.TotalEvents
 			out.TotalEvents++
 			if index < offset || pageFull {
@@ -218,6 +228,15 @@ func timelineEvent(data json.RawMessage, includeDetails bool) (WorkflowTimelineE
 		ChildWorkflowID: details.WorkflowID,
 		ChildRunID:      details.RunID,
 	}
+	if isPrintEvent(event) && len(details.Args) > 0 {
+		var args struct {
+			Message string `json:"Message"`
+		}
+		if err := json.Unmarshal(details.Args[0], &args); err != nil {
+			return WorkflowTimelineEvent{}, fmt.Errorf("decode print message of analysis event %d: %w", raw.SequenceID, err)
+		}
+		event.Message = args.Message
+	}
 	if raw.Timing != nil && !raw.Timing.Timestamp.IsZero() {
 		event.Timestamp = &raw.Timing.Timestamp
 	}
@@ -225,4 +244,8 @@ func timelineEvent(data json.RawMessage, includeDetails bool) (WorkflowTimelineE
 		event.Details = raw.Details
 	}
 	return event, nil
+}
+
+func isPrintEvent(event WorkflowTimelineEvent) bool {
+	return event.Type == string(scriptworkflow.EventTypeActivityStart) && event.Name == printActivityType
 }
